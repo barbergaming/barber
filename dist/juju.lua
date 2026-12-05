@@ -11971,6 +11971,20 @@ local game_data = nil; game_data = {
                     local hs_moving = false
                     local hs_key_down = false
                     local hs_forward = false
+                    local hs_last_state = nil
+
+                    -- prints (and notifies) only when the stage changes, so you can see where the lock stops working
+                    local function hs_state(text)
+                        if text == hs_last_state then
+                            return
+                        end
+
+                        hs_last_state = text
+                        print("[juju aim] " .. text)
+                        pcall(new_notification, "aim: " .. text, 1)
+                    end
+
+                    print("[juju aim] hypershot aim/chase module loaded (build 3)")
                     local hs_hooked = {}
                     local hs_controls = nil
 
@@ -12043,6 +12057,9 @@ local game_data = nil; game_data = {
 
                             if math.abs(kx) > 1e-5 and math.abs(ky) > 1e-5 then
                                 hs_cal.kx, hs_cal.ky = kx, ky
+                                print("[juju aim] mouse calibrated: " .. kx .. " / " .. ky .. " rad per pixel")
+                            else
+                                print("[juju aim] mouse calibration failed: the view did not react to mousemoverel")
                             end
 
                             hs_cal.busy = false
@@ -12183,6 +12200,7 @@ local game_data = nil; game_data = {
                         local holding = is_mobile and flags["hs_aimlock_touch"] or (flags["hs_lock"] and input_service:IsMouseButtonPressed(Enum["UserInputType"]["MouseButton2"]))
 
                         if not holding then
+                            hs_state("idle (hold right click with aim lock on, or turn on aimlock touch)")
                             hs_stop_forward()
                             return
                         end
@@ -12190,6 +12208,7 @@ local game_data = nil; game_data = {
                         local part = pick(false)
 
                         if not part then
+                            hs_state("no target (nothing inside the fov circle that passes the team/alive checks)")
                             hs_stop_forward()
                             return
                         end
@@ -12197,6 +12216,7 @@ local game_data = nil; game_data = {
                         local yaw = hs_aim_at(part["Position"], is_mobile)
 
                         if not flags["hs_aimlock_move"] then
+                            hs_state("aiming at " .. tostring(part["Parent"] and part["Parent"]["Name"]) .. " (chase is off)")
                             hs_stop_forward()
                             return
                         end
@@ -12205,6 +12225,7 @@ local game_data = nil; game_data = {
                         local root = model and find_first_child(model, "HumanoidRootPart")
 
                         if not root then
+                            hs_state("chase: my_model() has no HumanoidRootPart (model = " .. tostring(model) .. ")")
                             hs_stop_forward()
                             return
                         end
@@ -12212,6 +12233,17 @@ local game_data = nil; game_data = {
                         local flat = Vector3["new"](part["Position"]["X"] - root["Position"]["X"], 0, part["Position"]["Z"] - root["Position"]["Z"])
                         local distance = flat["Magnitude"]
                         local go = distance > HS_CHASE_STOP and distance <= (flags["hs_aimlock_dist"] or 25) and math.abs(yaw) <= HS_ALIGN
+
+                        if distance > (flags["hs_aimlock_dist"] or 25) then
+                            hs_state("chase: target is farther than the aimlock distance")
+                        elseif distance <= HS_CHASE_STOP then
+                            hs_state("chase: arrived")
+                        elseif math.abs(yaw) > HS_ALIGN then
+                            hs_state("chase: waiting for the view to line up with the target")
+                        else
+                            hs_state("chase: moving (humanoid = " .. tostring(find_first_child(model, "Humanoid") ~= nil)
+                                .. ", touch control hooked = " .. tostring(next(hs_hooked) ~= nil) .. ")")
+                        end
 
                         hs_move(model, flat, go)
                     end)
