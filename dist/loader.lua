@@ -1,5 +1,17 @@
 local source = "https://raw.githubusercontent.com/barbergaming/barber/main/dist/"
 
+-- shows a message on screen (the console is hard to reach on mobile) and in the console
+local function notify(text, is_error)
+    (is_error and warn or print)("juju.lol reborn: " .. text)
+    pcall(function()
+        game:GetService("StarterGui"):SetCore("SendNotification", {
+            Title = "juju.lol reborn",
+            Text = tostring(text):sub(1, 180),
+            Duration = is_error and 10 or 4,
+        })
+    end)
+end
+
 getgenv().JUJU_TRACE = false
 getgenv().JUJU_DEBUG = false
 getgenv().JUJU_DEV = nil
@@ -54,17 +66,39 @@ for id, info in pairs(index) do
     end
 end
 
+-- Hypershot by what it contains, in case the place id or name in index.json does not match this server
+if not copy and index["hypershot"] then
+    local entities = workspace:WaitForChild("Entities", 5)
+    local modules = game:GetService("ReplicatedStorage"):FindFirstChild("Modules")
+
+    if entities and modules and modules:FindFirstChild("NetworkModule2") then
+        copy = "hypershot"
+        copyFile = index["hypershot"].file
+        notify("hypershot detected by its contents (PlaceId " .. game.PlaceId .. " is not in index.json)")
+    end
+end
+
 getgenv().JUJU_COPY = copy
 
-local body = fetch(copy and (copyFile or "juju.lua") or "universal.lua")
+local file = copy and (copyFile or "juju.lua") or "universal.lua"
+local body = fetch(file)
 
 if not body then
-    return warn("juju.lol reborn: failed to load, try again")
+    return notify("failed to download " .. file .. " from " .. source .. " (check the repository path and that dist/ is uploaded)", true)
 end
 
 local chunk, err = loadstring(body)
 if not chunk then
-    return warn("juju.lol reborn: " .. tostring(err))
+    return notify("could not compile " .. file .. ": " .. tostring(err), true)
 end
 
-chunk()
+notify("loading " .. (copy or "universal") .. " build")
+
+local ran, failure = xpcall(chunk, function(e)
+    return debug.traceback(tostring(e), 2)
+end)
+
+if not ran then
+    notify("runtime error while starting: " .. tostring(failure):sub(1, 120), true)
+    warn(failure)
+end
