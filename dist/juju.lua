@@ -10523,148 +10523,43 @@ local game_data = nil; game_data = {
         ["do_reload"] = function()
         end,
         ["init"] = function()
-                local admin_staff = {}
-                local admin_status_element = nil
-                local knife_ui = {}
-                local admin_cache = {}
+            local admin_staff = {}
+            local admin_status_element = nil
+            local knife_ui = {}
 
-                local admin_groups = {}
-                local admin_whitelist = {}
-                local admin_denylist = {}
+            local function refresh_admin_status()
+                local element = admin_status_element
 
-                local function is_admin_role(role_name)
-                    if type(role_name) ~= "string" then return false end
-                    local lower = role_name:lower()
-                    for _, kw in ipairs({"admin", "mod", "staff", "dev", "founder", "owner", "supervis", "manager", "management", "executive", "president", "chairman", "chairwoman", "chairperson", "director", "moderator", "mods", "admins"}) do
-                        if lower:find(kw, 1, true) then return true end
-                    end
-                    return false
+                if not element then
+                    return
                 end
 
-                local keys_of, refresh_admin_status
+                local text = "off"
+                local color = menu["colors"]["inactive_text"]
 
-                local function scan_player_attributes(player)
-                    local found = {}
-                    local ok, attrs = pcall(function() return player:GetAttributes() end)
-                    if not ok then return found end
-                    for name, value in pairs(attrs) do
-                        local lower = tostring(name):lower()
-                        if lower:find("admin") or lower:find("mod") or lower:find("staff") or lower:find("dev") or lower:find("owner") or lower:find("founder") then
-                            if value == true or (type(value) == "number" and value >= 1) then
-                                found[name] = value
-                            end
-                        end
-                    end
-                    return found
-                end
+                if flags["hs_admin"] then
+                    local minimum = flags["hs_admin_rank"] or 2
+                    local count = 0
 
-                local function check_player_rank(player, group_id)
-                    local ok, rank = pcall(player.GetRankInGroup, player, group_id)
-                    if not ok then
-                        local err = tostring(rank or "")
-                        if err:find("429") or err:find("Too Many Requests") or err:find("Timeout") then
-                            task.delay(4, function()
-                                if player and player.Parent then
-                                    check_player_rank(player, group_id)
-                                end
-                            end)
-                        end
-                        return nil
-                    end
-                    return rank
-                end
-
-                local function notify_admin(player, source, rank_val, role_name)
-                    if admin_staff[player] then return end
-                    admin_staff[player] = rank_val or math.huge
-                    admin_cache[player.UserId] = true
-                    refresh_admin_status()
-
-                    if flags["hs_admin"] then
-                        local msg = "staff in server: " .. player["Name"]
-                        if source then msg = msg .. " (" .. source .. ")" end
-                        if role_name then msg = msg .. " [" .. role_name .. "]" end
-                        new_notification(msg, 3)
-                    end
-                end
-
-                local function check_player(player)
-                    if not player or player == local_player then return end
-                    if admin_cache[player.UserId] then return end
-
-                    task.spawn(function()
-                        task.wait(0.5)
-
-                        if admin_whitelist[player.UserId] then
-                            notify_admin(player, "whitelisted user", math.huge, "whitelisted")
-                            return
-                        end
-
-                        if admin_denylist[player.UserId] then return end
-
-                        if player.UserId == creator_id then
-                            notify_admin(player, "game owner", math.huge, "owner")
-                            return
-                        end
-
-                        for gid in pairs(admin_groups) do
-                            local rank = check_player_rank(player, gid)
-                            if rank and type(rank) == "number" and rank >= 1 then
-                                local ok_role, role = pcall(player.GetRoleInGroup, player, gid)
-                                local role_name = ok_role and role or ""
-
-                                if rank >= (flags["hs_admin_rank"] or 200) or is_admin_role(role_name) then
-                                    notify_admin(player, "group rank " .. rank, rank, role_name)
-                                    return
-                                end
-                            end
-                        end
-
-                        if not is_group then return end
-
-                        local attrs = scan_player_attributes(player)
-                        if next(attrs) then
-                            notify_admin(player, "admin attribute", math.huge, table.concat(keys_of(attrs), ","))
-                            return
-                        end
-                    end)
-                end
-
-                function keys_of(tbl)
-                    local keys = {}
-                    for k in pairs(tbl) do table.insert(keys, k) end
-                    return keys
-                end
-
-                function refresh_admin_status()
-                    local element = admin_status_element
-                    if not element then return end
-
-                    local text = "off"
-                    local color = menu["colors"]["inactive_text"]
-
-                    if flags["hs_admin"] then
-                        local minimum = flags["hs_admin_rank"] or 2
-                        local count = 0
-
-                        for player, rank in pairs(admin_staff) do
-                            if player and player["Parent"] and rank >= minimum then
-                                count += 1
-                            end
-                        end
-
-                        text = tostring(count)
-
-                        if count > 0 then
-                            color = Color3["fromRGB"](255, 80, 80)
+                    for player, rank in admin_staff do
+                        if player["Parent"] and rank >= minimum then
+                            count += 1
                         end
                     end
 
-                    local info_text = element["drawings"]["info_text"]
-                    element:set_info("Text", text)
-                    element:set_info("Color", color)
-                    info_text["Position"] = UDim2["new"](1, -info_text["TextBounds"]["X"] - 16, 0, -1)
+                    text = tostring(count)
+
+                    if count > 0 then
+                        color = Color3["fromRGB"](255, 80, 80)
+                    end
                 end
+
+                local info_text = element["drawings"]["info_text"]
+
+                element:set_info("Text", text)
+                element:set_info("Color", color)
+                info_text["Position"] = UDim2["new"](1, -info_text["TextBounds"]["X"] - 16, 0, -1)
+            end
 
             do
                 local main = menu["groups"]["main"]
@@ -10683,6 +10578,7 @@ local game_data = nil; game_data = {
                 aim:create_element({["name"] = "aimlock"}, {["toggle"] = {["flag"] = "hs_aimlock_move", ["default"] = false}})
                 aim:create_element({["name"] = "aimlock distance"}, {["slider"] = {["flag"] = "hs_aimlock_dist", ["min"] = 1, ["max"] = 50, ["suffix"] = " studs", ["default"] = 25}})
                 aim:create_element({["name"] = "rage mode (ignore circle)"}, {["toggle"] = {["flag"] = "hs_rage"}})
+                aim:create_element({["name"] = "friendly fire"}, {["toggle"] = {["flag"] = "hs_ff"}})
                 aim:create_element({["name"] = "aim at"}, {["dropdown"] = {["flag"] = "hs_bone", ["options"] = {"head", "chest", "closest", "random"}, ["default"] = {"head"}, ["multi"] = false, ["requires_one"] = true}})
                 aim:create_element({["name"] = "aim circle size"}, {["slider"] = {["flag"] = "hs_fov", ["min"] = 0, ["min_text"] = "dot", ["max"] = 600, ["default"] = 15}})
                 aim:create_element({["name"] = "show circle"}, {["toggle"] = {["flag"] = "hs_circle", ["default"] = true}})
@@ -10695,14 +10591,6 @@ local game_data = nil; game_data = {
 
                 knife_settings:create_element({["name"] = "range"}, {["slider"] = {["flag"] = "hs_knife_range", ["min"] = 3, ["max"] = 30, ["suffix"] = " studs", ["default"] = 10}})
                 knife_settings:create_element({["name"] = "swing delay"}, {["slider"] = {["flag"] = "hs_knife_delay", ["min"] = 50, ["max"] = 2000, ["suffix"] = " ms", ["default"] = 500}})
-                knife_settings:create_element({["name"] = "silent (face only for the swing)"}, {["toggle"] = {["flag"] = "hs_knife_silent", ["default"] = true}})
-                knife_settings:create_element({["name"] = "silent hold"}, {["slider"] = {["flag"] = "hs_knife_hold", ["min"] = 1, ["max"] = 6, ["suffix"] = " frames", ["default"] = 1}})
-                knife_settings:create_element({["name"] = "prediction (moving targets)"}, {["toggle"] = {["flag"] = "hs_knife_predict", ["default"] = true}})
-                 knife_settings:create_element({["name"] = "prediction lead"}, {["slider"] = {["flag"] = "hs_knife_lead", ["min"] = 0, ["min_text"] = "auto", ["max"] = 300, ["suffix"] = " ms", ["default"] = 0}})
-                 knife_settings:create_element({["name"] = "friendly fire"}, {["toggle"] = {["flag"] = "hs_knife_ff"}})
-                 knife_settings:create_element({["name"] = "force move toward target"}, {["toggle"] = {["flag"] = "hs_knife_move", ["default"] = true}})
-                 knife_settings:create_element({["name"] = "press method"}, {["dropdown"] = {["flag"] = "hs_knife_method", ["options"] = {"signal", "tap"}, ["default"] = {"signal"}, ["multi"] = false, ["requires_one"] = true}})
-                 knife_settings:create_element({["name"] = "swing debug (notifications)"}, {["toggle"] = {["flag"] = "hs_knife_debug"}})
                 knife_ui["dump"] = knife_settings:create_element({["name"] = "dump melee api"}, {["button"] = {}})
                 knife_settings:create_element({["name"] = "log network calls"}, {["toggle"] = {["flag"] = "hs_net_log"}})
                 knife_ui["save_log"] = knife_settings:create_element({["name"] = "save network log"}, {["button"] = {}})
@@ -10729,125 +10617,13 @@ local game_data = nil; game_data = {
                 extra:create_element({["name"] = "auto claim rewards"}, {["toggle"] = {["flag"] = "hs_claim"}})
                 extra:create_element({["name"] = "auto play"}, {["toggle"] = {["flag"] = "hs_play"}})
                 extra:create_element({["name"] = "anti afk"}, {["toggle"] = {["flag"] = "hs_afk"}})
-                extra:create_element({["name"] = "third person view"}, {["toggle"] = {["flag"] = "hs_thirdperson"}})
 
                 local admin = extra:create_element({["name"] = "admin checker"}, {["toggle"] = {["flag"] = "hs_admin", ["default"] = true}, ["info"] = {}})
                 local admin_settings = admin:create_settings()
 
                 admin_settings:create_element({["name"] = "kick if moderator joins"}, {["toggle"] = {["flag"] = "hs_admin_kick", ["default"] = false}})
 
-                local admin_rank = admin_settings:create_element({["name"] = "min group rank"}, {["slider"] = {["flag"] = "hs_admin_rank", ["min"] = 1, ["max"] = 255, ["default"] = 200}})
-
-                admin_settings:create_element({["name"] = "custom group ids"}, {["textbox"] = {["flag"] = "hs_admin_groups", ["default"] = "", ["placeholder"] = "comma separated group IDs"}})
-
-                admin_settings:create_element({["name"] = "log all player attrs"}, {["button"] = {["callback"] = function()
-                    spawn(function()
-                        local players_service = cloneref(game:GetService("Players"))
-                        local out = {}
-
-                        for _, player in players_service:GetPlayers() do
-                            if player ~= local_player then
-                                local attrs = player:GetAttributes()
-                                local parts = {}
-
-                                for name, value in pairs(attrs) do
-                                    parts[#parts + 1] = tostring(name) .. " = " .. tostring(value)
-                                end
-
-                                if #parts > 0 then
-                                    out[#out + 1] = player["Name"] .. ":\n  " .. table.concat(parts, "\n  ")
-                                end
-                            end
-                        end
-
-                        local content = table.concat(out, "\n\n")
-                        local ok = pcall(writefile, "juju.lol reborn/admin_debug.txt", content)
-                        new_notification(ok and "admin debug saved and copied to clipboard" or "admin debug failed", 2)
-
-                        if ok and setclipboard then
-                            pcall(setclipboard, content)
-                        end
-
-                        local content = table.concat(out, "\n")
-                        local ok = pcall(writefile, "juju.lol reborn/shared_dump.txt", content)
-                        new_notification(ok and "shared dump saved and copied to clipboard" or "dump failed", 2)
-
-                        if ok and setclipboard then
-                            pcall(setclipboard, content)
-                        end
-                    end)
-                end}})
-
-                discovery_settings:create_element({["name"] = "try unlock premium"}, {["button"] = {["callback"] = function()
-                    spawn(function()
-                        local network_ref = getgenv()["__hypershot_network"]
-
-                        if not network_ref then
-                            new_notification("network module not loaded", 2)
-                            return
-                        end
-
-                        local attempts = {
-                            "UnlockPremium", "ClaimPremium", "UnlockWeapons",
-                            "OpenChest", "ClaimChest", "DoubleXP", "ActivateXPBoost",
-                            "ClaimReward", "GetFreeWeapons", "UnlockAll"
-                        }
-
-                        local results = {}
-
-                        for _, cmd in attempts do
-                            local ok, err = pcall(network_ref["FireServer"], network_ref, cmd)
-                            results[#results + 1] = cmd .. ": " .. (ok and "sent" or "failed - " .. tostring(err))
-                        end
-
-                        local content = table.concat(results, "\n")
-                        local ok = pcall(writefile, "juju.lol reborn/unlock_attempts.txt", content)
-                        new_notification(ok and "unlock attempts saved and copied to clipboard" or "failed", 2)
-
-                        if ok and setclipboard then
-                            pcall(setclipboard, content)
-                        end
-                    end)
-                end}})
-
-                discovery_settings:create_element({["name"] = "log all network calls"}, {["toggle"] = {["flag"] = "hs_full_net_log"}})
-
-                discovery_settings:create_element({["name"] = "save full network log"}, {["button"] = {["callback"] = function()
-                    spawn(function()
-                        local log_ref = getgenv()["__hypershot_full_net_log"] or {}
-
-                        if #log_ref == 0 then
-                            new_notification("no network calls logged yet", 2)
-                            return
-                        end
-
-                        local content = table.concat(log_ref, "\n")
-                        local ok = pcall(writefile, "juju.lol reborn/full_network_log.txt", content)
-                        new_notification(ok and "full log saved and copied to clipboard" or "save failed", 2)
-
-                        if ok and setclipboard then
-                            pcall(setclipboard, content)
-                        end
-                    end)
-                end}})
-
-                discovery_settings:create_element({["name"] = "copy network log"}, {["button"] = {["callback"] = function()
-                    local log_ref = getgenv()["__hypershot_full_net_log"] or {}
-
-                    if #log_ref == 0 then
-                        new_notification("no network calls logged yet", 2)
-                        return
-                    end
-
-                    local content = table.concat(log_ref, "\n")
-
-                    if setclipboard then
-                        pcall(setclipboard, content)
-                        new_notification("network log copied to clipboard (" .. #log_ref .. " entries)", 2)
-                    else
-                        new_notification("setclipboard not available", 2)
-                    end
-                end}})
+                local admin_rank = admin_settings:create_element({["name"] = "min group rank"}, {["slider"] = {["flag"] = "hs_admin_rank", ["min"] = 1, ["max"] = 255, ["default"] = 2}})
 
                 admin_status_element = admin
 
@@ -10882,60 +10658,38 @@ local game_data = nil; game_data = {
                 local is_group = game["CreatorType"] == Enum["CreatorType"]["Group"]
                 local checked = {}
 
-                local function reload_groups()
-                    admin_groups = {}
-                    local groups_str = flags["hs_admin_groups"] or ""
-                    for gid in groups_str:gmatch("%d+") do
-                        local num = tonumber(gid)
-                        if num then admin_groups[num] = true end
-                    end
-                    if is_group and creator_id then
-                        admin_groups[creator_id] = true
-                    end
-                end
-
-                reload_groups()
-
                 local function check(player)
-                    if not player or player == local_player then return end
-                    if admin_cache[player.UserId] then return end
+                    if checked[player] or player == local_player then
+                        return
+                    end
 
                     checked[player] = true
 
-                    task.spawn(function()
-                        task.wait(0.5)
+                    spawn(function()
+                        if not is_group then
+                            if player["UserId"] == creator_id then
+                                admin_staff[player] = math.huge
+                                refresh_admin_status()
 
-                        if admin_whitelist[player.UserId] then
-                            notify_admin(player, "whitelisted user", math.huge, "whitelisted")
-                            return
-                        end
-
-                        if admin_denylist[player.UserId] then return end
-
-                        if player.UserId == creator_id then
-                            notify_admin(player, "game owner", math.huge, "owner")
-                            return
-                        end
-
-                        for gid in pairs(admin_groups) do
-                            local rank = check_player_rank(player, gid)
-                            if rank and type(rank) == "number" and rank >= 1 then
-                                local ok_role, role = pcall(player.GetRoleInGroup, player, gid)
-                                local role_name = ok_role and role or ""
-
-                                if rank >= (flags["hs_admin_rank"] or 200) or is_admin_role(role_name) then
-                                    notify_admin(player, "group rank " .. rank, rank, role_name)
-                                    return
+                                if flags["hs_admin"] then
+                                    new_notification("game owner joined: " .. player["Name"], 1)
                                 end
                             end
+
+                            return
                         end
 
-                        if not is_group then return end
+                        local ok, rank = pcall(player["GetRankInGroup"], player, creator_id)
 
-                        local attrs = scan_player_attributes(player)
-                        if next(attrs) then
-                            notify_admin(player, "admin attribute", math.huge, table.concat(keys_of(attrs), ","))
-                            return
+                        if ok and type(rank) == "number" and rank >= 1 then
+                            admin_staff[player] = rank
+                            refresh_admin_status()
+
+                            if rank >= (flags["hs_admin_rank"] or 2) and flags["hs_admin"] then
+                                local role_ok, role = pcall(player["GetRoleInGroup"], player, creator_id)
+
+                                new_notification("staff in server: " .. player["Name"] .. " (" .. (role_ok and role or ("rank " .. rank)) .. ")", 1)
+                            end
                         end
                     end)
                 end
@@ -10948,7 +10702,6 @@ local game_data = nil; game_data = {
 
                 create_connection(players_service["PlayerRemoving"], function(player)
                     admin_staff[player] = nil
-                    admin_cache[player.UserId] = nil
                     checked[player] = nil
                     refresh_admin_status()
                 end)
@@ -11195,147 +10948,6 @@ local game_data = nil; game_data = {
 
                 local last_swing = 0
                 local reported = nil
-                local lock_model = nil
-                local step_error = nil
-
-                local function step()
-                    local want_swing = flags["hs_knife"] and flags["hs_knife_swing"]
-                    local want_lock = flags["hs_knife_cam"]
-
-                    if not (want_swing or want_lock) then
-                        lock_model = nil
-                        reported = nil
-
-                        return
-                    end
-
-                    local me = self_model()
-
-                    if not me or me:GetAttribute("Alive") == false or (shared and (shared["Dead"] or shared["Swapping"])) then
-                        lock_model = nil
-
-                        return
-                    end
-
-                    local now = clock()
-                    local target, root, gap, my_position, my_velocity = scan(me, now)
-
-                    if not target then
-                        lock_model = nil
-
-                        return
-                    end
-
-                    if flags["hs_knife_move"] then
-                        local humanoid = find_first_child(me, "Humanoid")
-
-                        if humanoid then
-                            local direction = root["Position"] - my_position
-                            direction = Vector3["new"](direction["X"], 0, direction["Z"])
-
-                            if direction["Magnitude"] > 0.5 then
-                                humanoid["Move"](humanoid, direction["Unit"], false)
-                            end
-                        end
-                    end
-
-                    if want_lock then
-                        local limit = (flags["hs_knife_cam_dist"] or 25) + (lock_model == target and LOCK_RELEASE_PAD or 0)
-
-                        lock_model = gap <= limit and target or nil
-                    else
-                        lock_model = nil
-                    end
-
-                    if not want_swing or swing_busy or now - last_swing < (flags["hs_knife_delay"] or 500) / 1000 then
-                        return
-                    end
-
-                    local range = flags["hs_knife_range"] or 10
-                    local lead = flags["hs_knife_predict"] and lead_seconds() or 0
-                    local aim = root["Position"] + velocity_of(target) * lead
-                    local reach = gap
-
-                    if lead > 0 then
-                        reach = (aim - (my_position + my_velocity * lead))["Magnitude"]
-                    end
-
-                    local inside = false
-
-                    if lead > 0 then
-                        inside = reach <= range and gap <= range * REACH_SLACK
-                    else
-                        inside = gap <= range
-                    end
-
-                    if not inside then
-                        return
-                    end
-
-                    last_swing = now
-                    swing_busy = true
-                    swing_count += 1
-
-                    local number = swing_count
-                    local name = target["Name"]
-
-                    spawn(function()
-                        local ok, label, off = pcall(do_swing, aim)
-
-                        swing_busy = false
-
-                        local state = ok and label or ("failed: " .. tostring(label))
-
-                        if reported ~= state then
-                            reported = state
-                            new_notification(ok and ("knife bot swing via " .. label) or ("knife bot " .. state), ok and 1 or 3)
-                        end
-
-                        if flags["hs_knife_debug"] and number <= 25 then
-                            new_notification(string.format("swing #%d %s: gap %.1f, predicted %.1f, camera was off %s deg, silent=%s", number, name, gap, reach, off and string.format("%.0f", off) or "?", tostring(flags["hs_knife_silent"] == true)), 1)
-                        end
-                    end)
-                end
-
-                create_connection(run_service["Heartbeat"], function()
-                    local ok, err = pcall(step)
-
-                    if not ok and step_error ~= tostring(err) then
-                        step_error = tostring(err)
-                        warn("juju: knife bot step failed: " .. step_error)
-                    end
-                end)
-
-                pcall(function()
-                    run_service:UnbindFromRenderStep("hypershot_knife_cam")
-                end)
-
-                run_service:BindToRenderStep("hypershot_knife_cam", Enum["RenderPriority"]["Camera"]["Value"] + 3, function()
-                    local model = lock_model
-
-                    if not model or not flags["hs_knife_cam"] then
-                        return
-                    end
-
-                    local cam = workspace["CurrentCamera"]
-                    local root = model["Parent"] and root_of(model)
-
-                    if not cam or not root then
-                        return
-                    end
-
-                    local origin = cam["CFrame"]["Position"]
-                    local to = root["Position"]
-
-                    if (to - origin)["Magnitude"] < 0.05 then
-                        return
-                    end
-
-                    local goal = CFrame["lookAt"](origin, to)
-                    local smooth = (flags["hs_knife_cam_smooth"] or 0) / 100
-
-                    cam["CFrame"] = smooth > 0 and cam["CFrame"]:Lerp(goal, 1 - smooth) or goal
-                end)
 
                 spawn(function()
                     while true do
@@ -12160,10 +11772,6 @@ local game_data = nil; game_data = {
 
                         if flags["hs_fov_changer"] then
                             camera["FieldOfView"] = flags["hs_fov_value"]
-                        end
-
-                        if flags["hs_thirdperson"] then
-                            local_player["CameraMode"] = Enum["CameraMode"]["Classic"]
                         end
 
                         local drawn = {}
