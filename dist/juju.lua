@@ -98,13 +98,21 @@ local dirtyFull = {}
 local dirtyKeys = {}
 local pendingImages = {}
 local boundsCache = {}
+local boundsCount = 0
 
 local function measure(p)
     local key = p.Text .. "\0" .. tostring(p.Size) .. "\0" .. tostring(p.Font)
     local bounds = boundsCache[key]
     if not bounds then
         bounds = TextService:GetTextSize(p.Text, p.Size, FONTS[p.Font] or Enum.Font.GothamMedium, Vector2.new(100000, 100000))
+
+        if boundsCount >= 2000 then
+            boundsCache = {}
+            boundsCount = 0
+        end
+
         boundsCache[key] = bounds
+        boundsCount = boundsCount + 1
     end
     return bounds
 end
@@ -3610,6 +3618,7 @@ do
 
                             list_frame["Position"] = new_position
                             flags[flag] = {new_position_x, new_position_y}
+                            do local mark = menu["mark_dirty"]; if mark then mark() end end
                         end)
 
                         break
@@ -5911,6 +5920,7 @@ do
         tween(drawings["checkmark"], {Transparency = value and 0.5 or 0}, exponential, out, 0.2)
 
         flags[self["toggle_flag"]] = value
+        if not just_keybind then do local mark = menu["mark_dirty"]; if mark then mark() end end end
         self["on_toggle_change"]:Fire(value)
     end
 
@@ -5940,17 +5950,20 @@ do
         end
 
         flags[self["slider_flag"]] = value
+        if not just_keybind then do local mark = menu["mark_dirty"]; if mark then mark() end end end
         self["on_slider_change"]:Fire(value)
     end
 
     function element:set_textbox(value)
         flags[self["textbox_flag"]] = value
+        do local mark = menu["mark_dirty"]; if mark then mark() end end
         self["drawings"]["textbox_text"]["Text"] = value == nil and "..." or value == "" and "..." or value
         self["on_textbox_change"]:Fire(value)
     end
 
     function element:set_colorpicker(value)
         flags[self["color_flag"]] = value
+        do local mark = menu["mark_dirty"]; if mark then mark() end end
         self["drawings"]["colorpicker_fill"]["Color"] = value
 
         self["on_color_change"]:Fire(value)
@@ -5958,6 +5971,7 @@ do
 
     function element:set_colorpicker_transparency(value)
         flags[self["transparency_flag"]] = value
+        do local mark = menu["mark_dirty"]; if mark then mark() end end
         self["drawings"]["colorpicker_fill"]["Transparency"] = -value+1
 
         self["on_transparency_change"]:Fire(value)
@@ -6020,6 +6034,7 @@ do
         end
 
         flags[self["dropdown_flag"]] = value
+        if not just_keybind then do local mark = menu["mark_dirty"]; if mark then mark() end end end
 
         if not no_fire then
             self["on_dropdown_change"]:Fire(value)
@@ -6093,6 +6108,7 @@ do
 
         if flag then
             flags[flag] = value
+            do local mark = menu["mark_dirty"]; if mark then mark() end end
         end
 
         self["on_key_change"]:Fire(value)
@@ -7300,6 +7316,33 @@ do
                 menu["hide_on_load"] = bool
                 menu["saved"] = true
             end)
+
+            do
+                local autosave_path = "juju.lol reborn/autosave.dat"
+                local enabled = true
+
+                pcall(function()
+                    if isfile(autosave_path) and readfile(autosave_path) == "off" then
+                        enabled = false
+                    end
+                end)
+
+                menu["auto_save"] = enabled
+
+                menu_references["auto_save"] = settings_section:create_element({
+                    ["name"] = "auto save",
+                }, {
+                    ["toggle"] = {
+                        ["default"] = enabled,
+                        ["flag"] = "!auto_save"
+                    }
+                })
+
+                create_connection(menu_references["auto_save"]["on_toggle_change"], function(bool)
+                    menu["auto_save"] = bool
+                    pcall(writefile, autosave_path, bool and "on" or "off")
+                end)
+            end
 
             settings_section:create_element({
                 ["name"] = "custom kick screen",
@@ -10441,6 +10484,10 @@ local game_data = nil; game_data = {
         ["health_attribute"] = "Health",
         ["alive_attribute"] = "Alive",
         ["fire_cooldown"] = 0.01,
+        ["esp_colors"] = {
+            ["enemy"] = Color3["fromRGB"](255, 0, 0),
+            ["friendly"] = Color3["fromRGB"](30, 110, 255)
+        },
         ["character_of"] = function(player)
             local folder = workspace:FindFirstChild("Entities")
 
@@ -10449,7 +10496,7 @@ local game_data = nil; game_data = {
             end
 
             for _, model in folder:GetChildren() do
-                if model:GetAttribute("OwnerUserId") == player["UserId"] then
+                if model:GetAttribute("OwnerUserId") == player["UserId"] or model["Name"] == player["Name"] then
                     return model
                 end
             end
@@ -10476,6 +10523,147 @@ local game_data = nil; game_data = {
         ["do_reload"] = function()
         end,
         ["init"] = function()
+                local admin_staff = {}
+                local admin_status_element = nil
+                local knife_ui = {}
+                local admin_cache = {}
+
+                local admin_groups = {}
+                local admin_whitelist = {}
+                local admin_denylist = {}
+
+                local function is_admin_role(role_name)
+                    if type(role_name) ~= "string" then return false end
+                    local lower = role_name:lower()
+                    for _, kw in ipairs({"admin", "mod", "staff", "dev", "founder", "owner", "supervis", "manager", "management", "executive", "president", "chairman", "chairwoman", "chairperson", "director", "moderator", "mods", "admins"}) do
+                        if lower:find(kw, 1, true) then return true end
+                    end
+                    return false
+                end
+
+                local function scan_player_attributes(player)
+                    local found = {}
+                    local ok, attrs = pcall(function() return player:GetAttributes() end)
+                    if not ok then return found end
+                    for name, value in pairs(attrs) do
+                        local lower = tostring(name):lower()
+                        if lower:find("admin") or lower:find("mod") or lower:find("staff") or lower:find("dev") or lower:find("owner") or lower:find("founder") then
+                            if value == true or (type(value) == "number" and value >= 1) then
+                                found[name] = value
+                            end
+                        end
+                    end
+                    return found
+                end
+
+                local function check_player_rank(player, group_id)
+                    local ok, rank = pcall(player.GetRankInGroup, player, group_id)
+                    if not ok then
+                        local err = tostring(rank or "")
+                        if err:find("429") or err:find("Too Many Requests") or err:find("Timeout") then
+                            task.delay(4, function()
+                                if player and player.Parent then
+                                    check_player_rank(player, group_id)
+                                end
+                            end)
+                        end
+                        return nil
+                    end
+                    return rank
+                end
+
+                local function notify_admin(player, source, rank_val, role_name)
+                    if admin_staff[player] then return end
+                    admin_staff[player] = rank_val or math.huge
+                    admin_cache[player.UserId] = true
+                    refresh_admin_status()
+
+                    if flags["hs_admin"] then
+                        local msg = "staff in server: " .. player["Name"]
+                        if source then msg = msg .. " (" .. source .. ")" end
+                        if role_name then msg = msg .. " [" .. role_name .. "]" end
+                        new_notification(msg, 3)
+                    end
+                end
+
+                local function check_player(player)
+                    if not player or player == local_player then return end
+                    if admin_cache[player.UserId] then return end
+
+                    task.spawn(function()
+                        task.wait(0.5)
+
+                        if admin_whitelist[player.UserId] then
+                            notify_admin(player, "whitelisted user", math.huge, "whitelisted")
+                            return
+                        end
+
+                        if admin_denylist[player.UserId] then return end
+
+                        if player.UserId == creator_id then
+                            notify_admin(player, "game owner", math.huge, "owner")
+                            return
+                        end
+
+                        for gid in pairs(admin_groups) do
+                            local rank = check_player_rank(player, gid)
+                            if rank and type(rank) == "number" and rank >= 1 then
+                                local ok_role, role = pcall(player.GetRoleInGroup, player, gid)
+                                local role_name = ok_role and role or ""
+
+                                if rank >= (flags["hs_admin_rank"] or 200) or is_admin_role(role_name) then
+                                    notify_admin(player, "group rank " .. rank, rank, role_name)
+                                    return
+                                end
+                            end
+                        end
+
+                        if not is_group then return end
+
+                        local attrs = scan_player_attributes(player)
+                        if next(attrs) then
+                            notify_admin(player, "admin attribute", math.huge, table.concat(keys_of(attrs), ","))
+                            return
+                        end
+                    end)
+                end
+
+                local function keys_of(tbl)
+                    local keys = {}
+                    for k in pairs(tbl) do table.insert(keys, k) end
+                    return keys
+                end
+
+                local function refresh_admin_status()
+                    local element = admin_status_element
+                    if not element then return end
+
+                    local text = "off"
+                    local color = menu["colors"]["inactive_text"]
+
+                    if flags["hs_admin"] then
+                        local minimum = flags["hs_admin_rank"] or 2
+                        local count = 0
+
+                        for player, rank in pairs(admin_staff) do
+                            if player and player["Parent"] and rank >= minimum then
+                                count += 1
+                            end
+                        end
+
+                        text = tostring(count)
+
+                        if count > 0 then
+                            color = Color3["fromRGB"](255, 80, 80)
+                        end
+                    end
+
+                    local info_text = element["drawings"]["info_text"]
+                    element:set_info("Text", text)
+                    element:set_info("Color", color)
+                    info_text["Position"] = UDim2["new"](1, -info_text["TextBounds"]["X"] - 16, 0, -1)
+                end
+
             do
                 local main = menu["groups"]["main"]
 
@@ -10489,13 +10677,33 @@ local game_data = nil; game_data = {
 
                 aim:create_element({["name"] = "silent aim"}, {["toggle"] = {["flag"] = "hs_silent"}})
                 aim:create_element({["name"] = "aim lock (hold right click)"}, {["toggle"] = {["flag"] = "hs_lock"}})
+                aim:create_element({["name"] = "aimlock touch (mobile)"}, {["toggle"] = {["flag"] = "hs_aimlock_touch", ["default"] = false}})
+                aim:create_element({["name"] = "aimlock"}, {["toggle"] = {["flag"] = "hs_aimlock_move", ["default"] = false}})
+                aim:create_element({["name"] = "aimlock distance"}, {["slider"] = {["flag"] = "hs_aimlock_dist", ["min"] = 1, ["max"] = 50, ["suffix"] = " studs", ["default"] = 25}})
                 aim:create_element({["name"] = "rage mode (ignore circle)"}, {["toggle"] = {["flag"] = "hs_rage"}})
                 aim:create_element({["name"] = "aim at"}, {["dropdown"] = {["flag"] = "hs_bone", ["options"] = {"head", "chest", "closest", "random"}, ["default"] = {"head"}, ["multi"] = false, ["requires_one"] = true}})
-                aim:create_element({["name"] = "aim circle size"}, {["slider"] = {["flag"] = "hs_fov", ["min"] = 40, ["max"] = 600, ["default"] = 200}})
+                aim:create_element({["name"] = "aim circle size"}, {["slider"] = {["flag"] = "hs_fov", ["min"] = 0, ["min_text"] = "dot", ["max"] = 600, ["default"] = 15}})
                 aim:create_element({["name"] = "show circle"}, {["toggle"] = {["flag"] = "hs_circle", ["default"] = true}})
 
                 shoot:create_element({["name"] = "auto shoot"}, {["toggle"] = {["flag"] = "hs_shoot"}})
                 shoot:create_element({["name"] = "auto reload"}, {["toggle"] = {["flag"] = "hs_reload"}})
+
+                local knife = shoot:create_element({["name"] = "knife bot (quick melee)"}, {["toggle"] = {["flag"] = "hs_knife"}})
+                local knife_settings = knife:create_settings()
+
+                knife_settings:create_element({["name"] = "range"}, {["slider"] = {["flag"] = "hs_knife_range", ["min"] = 3, ["max"] = 30, ["suffix"] = " studs", ["default"] = 10}})
+                knife_settings:create_element({["name"] = "swing delay"}, {["slider"] = {["flag"] = "hs_knife_delay", ["min"] = 50, ["max"] = 2000, ["suffix"] = " ms", ["default"] = 500}})
+                knife_settings:create_element({["name"] = "silent (face only for the swing)"}, {["toggle"] = {["flag"] = "hs_knife_silent", ["default"] = true}})
+                knife_settings:create_element({["name"] = "silent hold"}, {["slider"] = {["flag"] = "hs_knife_hold", ["min"] = 1, ["max"] = 6, ["suffix"] = " frames", ["default"] = 1}})
+                knife_settings:create_element({["name"] = "prediction (moving targets)"}, {["toggle"] = {["flag"] = "hs_knife_predict", ["default"] = true}})
+                 knife_settings:create_element({["name"] = "prediction lead"}, {["slider"] = {["flag"] = "hs_knife_lead", ["min"] = 0, ["min_text"] = "auto", ["max"] = 300, ["suffix"] = " ms", ["default"] = 0}})
+                 knife_settings:create_element({["name"] = "friendly fire"}, {["toggle"] = {["flag"] = "hs_knife_ff"}})
+                 knife_settings:create_element({["name"] = "force move toward target"}, {["toggle"] = {["flag"] = "hs_knife_move", ["default"] = true}})
+                 knife_settings:create_element({["name"] = "press method"}, {["dropdown"] = {["flag"] = "hs_knife_method", ["options"] = {"signal", "tap"}, ["default"] = {"signal"}, ["multi"] = false, ["requires_one"] = true}})
+                 knife_settings:create_element({["name"] = "swing debug (notifications)"}, {["toggle"] = {["flag"] = "hs_knife_debug"}})
+                knife_ui["dump"] = knife_settings:create_element({["name"] = "dump melee api"}, {["button"] = {}})
+                knife_settings:create_element({["name"] = "log network calls"}, {["toggle"] = {["flag"] = "hs_net_log"}})
+                knife_ui["save_log"] = knife_settings:create_element({["name"] = "save network log"}, {["button"] = {}})
 
                 see:create_element({["name"] = "see players"}, {["toggle"] = {["flag"] = "hs_esp"}})
                 see:create_element({["name"] = "lines to players"}, {["toggle"] = {["flag"] = "hs_lines"}})
@@ -10519,6 +10727,131 @@ local game_data = nil; game_data = {
                 extra:create_element({["name"] = "auto claim rewards"}, {["toggle"] = {["flag"] = "hs_claim"}})
                 extra:create_element({["name"] = "auto play"}, {["toggle"] = {["flag"] = "hs_play"}})
                 extra:create_element({["name"] = "anti afk"}, {["toggle"] = {["flag"] = "hs_afk"}})
+                extra:create_element({["name"] = "third person view"}, {["toggle"] = {["flag"] = "hs_thirdperson"}})
+
+                local admin = extra:create_element({["name"] = "admin checker"}, {["toggle"] = {["flag"] = "hs_admin", ["default"] = true}, ["info"] = {}})
+                local admin_settings = admin:create_settings()
+
+                admin_settings:create_element({["name"] = "kick if moderator joins"}, {["toggle"] = {["flag"] = "hs_admin_kick", ["default"] = false}})
+
+                local admin_rank = admin_settings:create_element({["name"] = "min group rank"}, {["slider"] = {["flag"] = "hs_admin_rank", ["min"] = 1, ["max"] = 255, ["default"] = 200}})
+
+                admin_settings:create_element({["name"] = "custom group ids"}, {["textbox"] = {["flag"] = "hs_admin_groups", ["default"] = "", ["placeholder"] = "comma separated group IDs"}})
+
+                admin_settings:create_element({["name"] = "log all player attrs"}, {["button"] = {["callback"] = function()
+                    spawn(function()
+                        local players_service = cloneref(game:GetService("Players"))
+                        local out = {}
+
+                        for _, player in players_service:GetPlayers() do
+                            if player ~= local_player then
+                                local attrs = player:GetAttributes()
+                                local parts = {}
+
+                                for name, value in pairs(attrs) do
+                                    parts[#parts + 1] = tostring(name) .. " = " .. tostring(value)
+                                end
+
+                                if #parts > 0 then
+                                    out[#out + 1] = player["Name"] .. ":\n  " .. table.concat(parts, "\n  ")
+                                end
+                            end
+                        end
+
+                        local content = table.concat(out, "\n\n")
+                        local ok = pcall(writefile, "juju.lol reborn/admin_debug.txt", content)
+                        new_notification(ok and "admin debug saved and copied to clipboard" or "admin debug failed", 2)
+
+                        if ok and setclipboard then
+                            pcall(setclipboard, content)
+                        end
+
+                        local content = table.concat(out, "\n")
+                        local ok = pcall(writefile, "juju.lol reborn/shared_dump.txt", content)
+                        new_notification(ok and "shared dump saved and copied to clipboard" or "dump failed", 2)
+
+                        if ok and setclipboard then
+                            pcall(setclipboard, content)
+                        end
+                    end)
+                end}})
+
+                discovery_settings:create_element({["name"] = "try unlock premium"}, {["button"] = {["callback"] = function()
+                    spawn(function()
+                        local network_ref = getgenv()["__hypershot_network"]
+
+                        if not network_ref then
+                            new_notification("network module not loaded", 2)
+                            return
+                        end
+
+                        local attempts = {
+                            "UnlockPremium", "ClaimPremium", "UnlockWeapons",
+                            "OpenChest", "ClaimChest", "DoubleXP", "ActivateXPBoost",
+                            "ClaimReward", "GetFreeWeapons", "UnlockAll"
+                        }
+
+                        local results = {}
+
+                        for _, cmd in attempts do
+                            local ok, err = pcall(network_ref["FireServer"], network_ref, cmd)
+                            results[#results + 1] = cmd .. ": " .. (ok and "sent" or "failed - " .. tostring(err))
+                        end
+
+                        local content = table.concat(results, "\n")
+                        local ok = pcall(writefile, "juju.lol reborn/unlock_attempts.txt", content)
+                        new_notification(ok and "unlock attempts saved and copied to clipboard" or "failed", 2)
+
+                        if ok and setclipboard then
+                            pcall(setclipboard, content)
+                        end
+                    end)
+                end}})
+
+                discovery_settings:create_element({["name"] = "log all network calls"}, {["toggle"] = {["flag"] = "hs_full_net_log"}})
+
+                discovery_settings:create_element({["name"] = "save full network log"}, {["button"] = {["callback"] = function()
+                    spawn(function()
+                        local log_ref = getgenv()["__hypershot_full_net_log"] or {}
+
+                        if #log_ref == 0 then
+                            new_notification("no network calls logged yet", 2)
+                            return
+                        end
+
+                        local content = table.concat(log_ref, "\n")
+                        local ok = pcall(writefile, "juju.lol reborn/full_network_log.txt", content)
+                        new_notification(ok and "full log saved and copied to clipboard" or "save failed", 2)
+
+                        if ok and setclipboard then
+                            pcall(setclipboard, content)
+                        end
+                    end)
+                end}})
+
+                discovery_settings:create_element({["name"] = "copy network log"}, {["button"] = {["callback"] = function()
+                    local log_ref = getgenv()["__hypershot_full_net_log"] or {}
+
+                    if #log_ref == 0 then
+                        new_notification("no network calls logged yet", 2)
+                        return
+                    end
+
+                    local content = table.concat(log_ref, "\n")
+
+                    if setclipboard then
+                        pcall(setclipboard, content)
+                        new_notification("network log copied to clipboard (" .. #log_ref .. " entries)", 2)
+                    else
+                        new_notification("setclipboard not available", 2)
+                    end
+                end}})
+
+                admin_status_element = admin
+
+                create_connection(admin["on_toggle_change"], refresh_admin_status)
+                create_connection(admin_rank["on_slider_change"], refresh_admin_status)
+                refresh_admin_status()
             end
 
             spawn(function()
@@ -10535,6 +10868,560 @@ local game_data = nil; game_data = {
 
                 pcall(main["remove_tab"], main, "ragebot")
                 pcall(main["remove_tab"], main, "legitbot")
+
+                local misc = menu["groups"]["misc."]
+
+                pcall(misc["remove_tab"], misc, "shop")
+            end)
+
+            spawn(function()
+                local players_service = cloneref(game:GetService("Players"))
+                local creator_id = game["CreatorId"]
+                local is_group = game["CreatorType"] == Enum["CreatorType"]["Group"]
+                local checked = {}
+
+                local function reload_groups()
+                    admin_groups = {}
+                    local groups_str = flags["hs_admin_groups"] or ""
+                    for gid in groups_str:gmatch("%d+") do
+                        local num = tonumber(gid)
+                        if num then admin_groups[num] = true end
+                    end
+                    if is_group and creator_id then
+                        admin_groups[creator_id] = true
+                    end
+                end
+
+                reload_groups()
+
+                local function check(player)
+                    if not player or player == local_player then return end
+                    if admin_cache[player.UserId] then return end
+
+                    checked[player] = true
+
+                    task.spawn(function()
+                        task.wait(0.5)
+
+                        if admin_whitelist[player.UserId] then
+                            notify_admin(player, "whitelisted user", math.huge, "whitelisted")
+                            return
+                        end
+
+                        if admin_denylist[player.UserId] then return end
+
+                        if player.UserId == creator_id then
+                            notify_admin(player, "game owner", math.huge, "owner")
+                            return
+                        end
+
+                        for gid in pairs(admin_groups) do
+                            local rank = check_player_rank(player, gid)
+                            if rank and type(rank) == "number" and rank >= 1 then
+                                local ok_role, role = pcall(player.GetRoleInGroup, player, gid)
+                                local role_name = ok_role and role or ""
+
+                                if rank >= (flags["hs_admin_rank"] or 200) or is_admin_role(role_name) then
+                                    notify_admin(player, "group rank " .. rank, rank, role_name)
+                                    return
+                                end
+                            end
+                        end
+
+                        if not is_group then return end
+
+                        local attrs = scan_player_attributes(player)
+                        if next(attrs) then
+                            notify_admin(player, "admin attribute", math.huge, table.concat(keys_of(attrs), ","))
+                            return
+                        end
+                    end)
+                end
+
+                for _, player in players_service:GetPlayers() do
+                    check(player)
+                end
+
+                create_connection(players_service["PlayerAdded"], check)
+
+                create_connection(players_service["PlayerRemoving"], function(player)
+                    admin_staff[player] = nil
+                    admin_cache[player.UserId] = nil
+                    checked[player] = nil
+                    refresh_admin_status()
+                end)
+            end)
+
+            spawn(function()
+                -- Knife bot. Independent of the shot/aim module gate below, so it still runs if those modules fail to load.
+                -- Confirmed by the entity dump: a player's entity is workspace.Entities.<PlayerName>; enemies carry a numeric
+                -- Team attribute; the local entity has no Team attribute (the LocalPlayer attribute is used); dead entities
+                -- leave Entities; spawn-protected entities carry a ForceField child.
+                -- NOT confirmed: how a melee swing is sent. Tried in order: a function whose name contains "quickmelee" on
+                -- ActionHandler or Shared, then Activate on the equipped non-gun tool. The first swing reports which one ran.
+                local MELEE_NAME = "quickmelee"
+                local MELEE_AS_METHOD = false
+
+                local entities = wait_for_child(workspace, "Entities", 30)
+
+                if not entities then
+                    warn("juju: knife bot: workspace.Entities not found")
+                    return
+                end
+
+                local replicated = cloneref(game:GetService("ReplicatedStorage"))
+                local shared = nil
+                local handler = nil
+                local network = nil
+
+                spawn(function()
+                    local function load_module(parent, name)
+                        local source = parent and find_first_child(parent, name)
+
+                        if not source then
+                            return nil
+                        end
+
+                        local ok, result = pcall(require, source)
+
+                        return ok and result or nil
+                    end
+
+                    local gui = wait_for_child(local_player, "PlayerGui", 15)
+                    local controller_gui = gui and wait_for_child(gui, "ControllerGUI", 15)
+                    local main_local = controller_gui and wait_for_child(controller_gui, "NewMainLocal", 15)
+                    local first_person = gui and wait_for_child(gui, "FirstPersonGUI", 15)
+                    local modules = wait_for_child(replicated, "Modules", 15)
+
+                    shared = load_module(main_local, "Shared")
+                    handler = first_person and load_module(first_person, "ActionHandler")
+                    network = load_module(modules, "NetworkModule2")
+                end)
+
+                local function members_of(owner)
+                    local found = {}
+
+                    if type(owner) ~= "table" then
+                        return found
+                    end
+
+                    pcall(function()
+                        for key, value in owner do
+                            if type(key) == "string" then
+                                found[key] = value
+                            end
+                        end
+                    end)
+
+                    local meta = getmetatable(owner)
+
+                    if type(meta) == "table" and type(meta["__index"]) == "table" then
+                        pcall(function()
+                            for key, value in meta["__index"] do
+                                if type(key) == "string" and found[key] == nil then
+                                    found[key] = value
+                                end
+                            end
+                        end)
+                    end
+
+                    return found
+                end
+
+                local cached_self = nil
+
+                local function self_model()
+                    if cached_self and cached_self["Parent"] == entities then
+                        return cached_self
+                    end
+
+                    cached_self = entities:FindFirstChild(local_player["Name"])
+
+                    if not cached_self then
+                        for _, model in get_children(entities) do
+                            if model:GetAttribute("OwnerUserId") == local_player["UserId"] then
+                                cached_self = model
+                                break
+                            end
+                        end
+                    end
+
+                    return cached_self
+                end
+
+                local function root_of(model)
+                    return model["PrimaryPart"] or model:FindFirstChild("HumanoidRootPart")
+                end
+
+                local function nearest_enemy(me, range)
+                    local mine_root = root_of(me)
+
+                    if not mine_root then
+                        return nil
+                    end
+
+                    local origin = mine_root["Position"]
+                    local team = me:GetAttribute("Team") or local_player:GetAttribute("Team")
+                    local best, best_gap = nil, range
+
+                    for _, model in get_children(entities) do
+                        if model ~= me and model:IsA("Model") then
+                            local root = root_of(model)
+
+                            if root then
+                                local gap = (root["Position"] - origin)["Magnitude"]
+
+                                if gap <= best_gap and model:GetAttribute("Alive") ~= false then
+                                    local theirs = model:GetAttribute("Team")
+
+                                    if (team == nil or theirs ~= team) and not model:FindFirstChildOfClass("ForceField") then
+                                        best, best_gap = model, gap
+                                    end
+                                end
+                            end
+                        end
+                    end
+
+                    return best
+                end
+
+                local function resolve_swing()
+                    for _, source in {{"ActionHandler", handler}, {"Shared", shared}} do
+                        for key, value in members_of(source[2]) do
+                            if type(value) == "function" and key:lower():find(MELEE_NAME, 1, true) then
+                                return function()
+                                    if MELEE_AS_METHOD then
+                                        return value(source[2])
+                                    end
+
+                                    return value()
+                                end, source[1] .. "." .. key
+                            end
+                        end
+                    end
+
+                    local tool = shared and shared["CurrTool"]
+
+                    if type(tool) == "table" and type(tool["Shoot"]) ~= "function" and type(tool["Activate"]) == "function" then
+                        return function()
+                            return tool["Activate"](tool)
+                        end, "CurrTool.Activate"
+                    end
+
+                    return nil
+                end
+
+                -- network log: wraps NetworkModule2.FireServer so a manual quick melee can be recorded and read back
+                local net_log = {}
+                local spy_installed = false
+                local spy_failed = false
+
+                local function describe(value, depth)
+                    local kind = typeof(value)
+
+                    if kind == "string" then
+                        return string.format("%q", value)
+                    elseif kind == "number" or kind == "boolean" or kind == "nil" then
+                        return tostring(value)
+                    elseif kind == "Instance" then
+                        local ok, name = pcall(value["GetFullName"], value)
+
+                        return "Instance:" .. (ok and name or "?")
+                    elseif kind == "table" then
+                        if depth >= 2 then
+                            return "{...}"
+                        end
+
+                        local parts, count = {}, 0
+
+                        for key, item in value do
+                            count += 1
+
+                            if count > 6 then
+                                parts[#parts + 1] = "..."
+                                break
+                            end
+
+                            parts[#parts + 1] = tostring(key) .. "=" .. describe(item, depth + 1)
+                        end
+
+                        return "{" .. table.concat(parts, ", ") .. "}"
+                    end
+
+                    return kind .. ":" .. tostring(value)
+                end
+
+                local function record(...)
+                    local count = select("#", ...)
+                    local parts = {}
+
+                    for i = 1, math.min(count, 8) do
+                        parts[i] = describe((select(i, ...)), 0)
+                    end
+
+                    net_log[#net_log + 1] = string.format("%.2f FireServer(%s)", clock(), table.concat(parts, ", "))
+
+                    if #net_log > 400 then
+                        table.remove(net_log, 1)
+                    end
+                end
+
+                local function install_spy()
+                    local original = network and network["FireServer"]
+
+                    if type(original) ~= "function" then
+                        return
+                    end
+
+                    local ok = pcall(function()
+                        network["FireServer"] = function(self, ...)
+                            if flags["hs_net_log"] then
+                                pcall(record, ...)
+                            end
+
+                            return original(self, ...)
+                        end
+                    end)
+
+                    spy_installed = ok
+                    spy_failed = not ok
+
+                    if not ok then
+                        new_notification("network log: could not wrap NetworkModule2.FireServer", 3)
+                    end
+                end
+
+                local last_swing = 0
+                local reported = nil
+                local lock_model = nil
+                local step_error = nil
+
+                local function step()
+                    local want_swing = flags["hs_knife"] and flags["hs_knife_swing"]
+                    local want_lock = flags["hs_knife_cam"]
+
+                    if not (want_swing or want_lock) then
+                        lock_model = nil
+                        reported = nil
+
+                        return
+                    end
+
+                    local me = self_model()
+
+                    if not me or me:GetAttribute("Alive") == false or (shared and (shared["Dead"] or shared["Swapping"])) then
+                        lock_model = nil
+
+                        return
+                    end
+
+                    local now = clock()
+                    local target, root, gap, my_position, my_velocity = scan(me, now)
+
+                    if not target then
+                        lock_model = nil
+
+                        return
+                    end
+
+                    if flags["hs_knife_move"] then
+                        local humanoid = find_first_child(me, "Humanoid")
+
+                        if humanoid then
+                            local direction = root["Position"] - my_position
+                            direction = Vector3["new"](direction["X"], 0, direction["Z"])
+
+                            if direction["Magnitude"] > 0.5 then
+                                humanoid["Move"](humanoid, direction["Unit"], false)
+                            end
+                        end
+                    end
+
+                    if want_lock then
+                        local limit = (flags["hs_knife_cam_dist"] or 25) + (lock_model == target and LOCK_RELEASE_PAD or 0)
+
+                        lock_model = gap <= limit and target or nil
+                    else
+                        lock_model = nil
+                    end
+
+                    if not want_swing or swing_busy or now - last_swing < (flags["hs_knife_delay"] or 500) / 1000 then
+                        return
+                    end
+
+                    local range = flags["hs_knife_range"] or 10
+                    local lead = flags["hs_knife_predict"] and lead_seconds() or 0
+                    local aim = root["Position"] + velocity_of(target) * lead
+                    local reach = gap
+
+                    if lead > 0 then
+                        reach = (aim - (my_position + my_velocity * lead))["Magnitude"]
+                    end
+
+                    local inside = false
+
+                    if lead > 0 then
+                        inside = reach <= range and gap <= range * REACH_SLACK
+                    else
+                        inside = gap <= range
+                    end
+
+                    if not inside then
+                        return
+                    end
+
+                    last_swing = now
+                    swing_busy = true
+                    swing_count += 1
+
+                    local number = swing_count
+                    local name = target["Name"]
+
+                    spawn(function()
+                        local ok, label, off = pcall(do_swing, aim)
+
+                        swing_busy = false
+
+                        local state = ok and label or ("failed: " .. tostring(label))
+
+                        if reported ~= state then
+                            reported = state
+                            new_notification(ok and ("knife bot swing via " .. label) or ("knife bot " .. state), ok and 1 or 3)
+                        end
+
+                        if flags["hs_knife_debug"] and number <= 25 then
+                            new_notification(string.format("swing #%d %s: gap %.1f, predicted %.1f, camera was off %s deg, silent=%s", number, name, gap, reach, off and string.format("%.0f", off) or "?", tostring(flags["hs_knife_silent"] == true)), 1)
+                        end
+                    end)
+                end
+
+                create_connection(run_service["Heartbeat"], function()
+                    local ok, err = pcall(step)
+
+                    if not ok and step_error ~= tostring(err) then
+                        step_error = tostring(err)
+                        warn("juju: knife bot step failed: " .. step_error)
+                    end
+                end)
+
+                pcall(function()
+                    run_service:UnbindFromRenderStep("hypershot_knife_cam")
+                end)
+
+                run_service:BindToRenderStep("hypershot_knife_cam", Enum["RenderPriority"]["Camera"]["Value"] + 3, function()
+                    local model = lock_model
+
+                    if not model or not flags["hs_knife_cam"] then
+                        return
+                    end
+
+                    local cam = workspace["CurrentCamera"]
+                    local root = model["Parent"] and root_of(model)
+
+                    if not cam or not root then
+                        return
+                    end
+
+                    local origin = cam["CFrame"]["Position"]
+                    local to = root["Position"]
+
+                    if (to - origin)["Magnitude"] < 0.05 then
+                        return
+                    end
+
+                    local goal = CFrame["lookAt"](origin, to)
+                    local smooth = (flags["hs_knife_cam_smooth"] or 0) / 100
+
+                    cam["CFrame"] = smooth > 0 and cam["CFrame"]:Lerp(goal, 1 - smooth) or goal
+                end)
+
+                spawn(function()
+                    while true do
+                        if flags["hs_net_log"] and network and not spy_installed and not spy_failed then
+                            install_spy()
+                        end
+
+                        if not flags["hs_knife"] then
+                            reported = nil
+                            wait(0.25)
+                        else
+                            wait(0.1)
+
+                            local me = self_model()
+
+                            if me and me:GetAttribute("Alive") ~= false and not (shared and (shared["Dead"] or shared["Swapping"]))
+                                and clock() - last_swing >= (flags["hs_knife_delay"] or 500) / 1000 then
+                                if nearest_enemy(me, flags["hs_knife_range"] or 10) then
+                                    local swing, label = resolve_swing()
+
+                                    if swing then
+                                        last_swing = clock()
+
+                                        local ok, err = pcall(swing)
+                                        local state = ok and label or (label .. " failed")
+
+                                        if reported ~= state then
+                                            reported = state
+                                            new_notification(ok and ("knife bot swing via " .. label) or ("knife bot: " .. label .. " failed: " .. tostring(err)), ok and 1 or 3)
+                                        end
+                                    elseif reported ~= "none" then
+                                        reported = "none"
+                                        new_notification("knife bot: no swing method found (no '" .. MELEE_NAME .. "' member, no non-gun tool equipped). Use 'dump melee api' and 'log network calls'", 3)
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end)
+
+                if knife_ui["dump"] then
+                    create_connection(knife_ui["dump"]["on_clicked"], function()
+                        local out = {}
+
+                        local function dump(label, owner)
+                            out[#out + 1] = ""
+                            out[#out + 1] = "== " .. label .. " (" .. typeof(owner) .. ")"
+
+                            local names = {}
+                            local members = members_of(owner)
+
+                            for key in members do
+                                names[#names + 1] = key
+                            end
+
+                            table.sort(names)
+
+                            for _, key in names do
+                                local value = members[key]
+                                local kind = typeof(value)
+                                local lowered = key:lower()
+                                local hit = lowered:find("melee", 1, true) or lowered:find("knife", 1, true) or lowered:find("stab", 1, true) or lowered:find("slash", 1, true)
+                                local shown = (kind == "number" or kind == "string" or kind == "boolean") and (" = " .. tostring(value)) or ""
+
+                                out[#out + 1] = (hit and "* " or "  ") .. key .. " : " .. kind .. shown
+                            end
+                        end
+
+                        local tool = shared and shared["CurrTool"]
+
+                        dump("ActionHandler", handler)
+                        dump("Shared", shared)
+                        dump("Shared.CurrTool", tool)
+                        dump("Shared.CurrTool.WSettings", type(tool) == "table" and tool["WSettings"] or nil)
+
+                        local ok = pcall(writefile, "juju.lol reborn/hypershot_melee_dump.txt", table.concat(out, "\n"))
+
+                        new_notification(ok and "melee dump saved: juju.lol reborn/hypershot_melee_dump.txt" or "melee dump failed to save", 1)
+                    end)
+                end
+
+                if knife_ui["save_log"] then
+                    create_connection(knife_ui["save_log"]["on_clicked"], function()
+                        local ok = pcall(writefile, "juju.lol reborn/hypershot_net_log.txt", table.concat(net_log, "\n"))
+
+                        new_notification(ok and ("network log saved (" .. #net_log .. " entries)") or "network log failed to save", 1)
+                    end)
+                end
             end)
 
             spawn(function()
@@ -10574,18 +11461,40 @@ local game_data = nil; game_data = {
                 stand_in["RequiresHandle"] = false
                 stand_in["Name"] = "gun"
 
+                local cached_model = nil
+
                 local function my_model()
-                    for _, model in get_children(entities) do
-                        if model:GetAttribute("OwnerUserId") == local_player["UserId"] then
-                            return model
+                    if cached_model and cached_model["Parent"] == entities then
+                        return cached_model
+                    end
+
+                    -- the entity dump shows no OwnerUserId attribute; the entity is named after the player
+                    cached_model = entities:FindFirstChild(local_player["Name"])
+
+                    if not cached_model then
+                        for _, model in get_children(entities) do
+                            if model:GetAttribute("OwnerUserId") == local_player["UserId"] then
+                                cached_model = model
+                                break
+                            end
                         end
                     end
+
+                    return cached_model
                 end
 
                 local function my_team()
                     local model = my_model()
 
                     return model and model:GetAttribute("Team") or local_player:GetAttribute("Team")
+                end
+
+                local function aim_team()
+                    if flags["hs_ff"] then
+                        return nil
+                    end
+
+                    return my_team()
                 end
 
                 local function is_gun(tool)
@@ -10619,7 +11528,7 @@ local game_data = nil; game_data = {
                 end
 
                 local function targetable(model, team)
-                    if model:GetAttribute("OwnerUserId") == local_player["UserId"] then
+                    if model:GetAttribute("OwnerUserId") == local_player["UserId"] or model["Name"] == local_player["Name"] then
                         return false
                     end
 
@@ -10632,12 +11541,39 @@ local game_data = nil; game_data = {
                     return not (team ~= nil and theirs == team)
                 end
 
+                local params_cache = nil
+                local params_ignore = nil
+                local params_camera = nil
+
+                -- one shared RaycastParams; rebuilt only when IgnoreThese or the camera object changes.
+                -- Callers only read it, none modify it.
                 local function world_params()
+                    local ignore = params_ignore
+
+                    if not ignore or ignore["Parent"] ~= workspace then
+                        ignore = find_first_child(workspace, "IgnoreThese")
+                    end
+
+                    if params_cache and ignore == params_ignore and camera == params_camera then
+                        return params_cache
+                    end
+
+                    local list = {entities}
+
+                    if ignore then
+                        list[#list + 1] = ignore
+                    end
+
+                    if camera then
+                        list[#list + 1] = camera
+                    end
+
                     local params = RaycastParams["new"]()
-                    local ignore = find_first_child(workspace, "IgnoreThese")
 
                     params["FilterType"] = Enum["RaycastFilterType"]["Exclude"]
-                    params["FilterDescendantsInstances"] = {entities, ignore, camera}
+                    params["FilterDescendantsInstances"] = list
+
+                    params_cache, params_ignore, params_camera = params, ignore, camera
 
                     return params
                 end
@@ -10674,8 +11610,8 @@ local game_data = nil; game_data = {
                 local function pick(rage)
                     local origin = camera["CFrame"]["Position"]
                     local center = camera["ViewportSize"] / 2
-                    local radius = rage and 9e9 or flags["hs_fov"]
-                    local team = my_team()
+                    local radius = rage and 9e9 or math.max(flags["hs_fov"], 2)
+                    local team = aim_team()
                     local best_part, best_score = nil, 9e9
 
                     for _, model in get_children(entities) do
@@ -10890,18 +11826,22 @@ local game_data = nil; game_data = {
                     local function announce(model)
                         spawn(function()
                             local owner = nil
+                            local named = find_first_child(players_service, model["Name"])
+                            local player = named and named:IsA("Player") and named or nil
 
-                            for _ = 1, 60 do
-                                owner = model:GetAttribute("OwnerUserId")
+                            if not player then
+                                for _ = 1, 60 do
+                                    owner = model:GetAttribute("OwnerUserId")
 
-                                if owner then
-                                    break
+                                    if owner then
+                                        break
+                                    end
+
+                                    wait(0.05)
                                 end
 
-                                wait(0.05)
+                                player = owner and players_service:GetPlayerByUserId(owner)
                             end
-
-                            local player = owner and players_service:GetPlayerByUserId(owner)
 
                             if player then
                                 game_data["character_signal"](player)
@@ -10973,7 +11913,7 @@ local game_data = nil; game_data = {
                                     if pick(false) then
                                         fire(tool)
                                     end
-                                elseif crosshair_hit(my_team()) then
+                                elseif crosshair_hit(aim_team()) then
                                     if seen_since == 0 then
                                         seen_since = clock()
                                     end
@@ -11037,6 +11977,10 @@ local game_data = nil; game_data = {
                             camera["FieldOfView"] = flags["hs_fov_value"]
                         end
 
+                        if flags["hs_thirdperson"] then
+                            local_player["CameraMode"] = Enum["CameraMode"]["Classic"]
+                        end
+
                         local drawn = {}
 
                         if flags["hs_lines"] then
@@ -11067,21 +12011,94 @@ local game_data = nil; game_data = {
                             end
                         end
 
-                        if not flags["hs_lock"] or not input_service:IsMouseButtonPressed(Enum["UserInputType"]["MouseButton2"]) then
-                            return
+                        local is_mobile = getgenv()["JUJU_UI"]["on"]
+                        local aimlock_active = flags["hs_aimlock_move"] and (is_mobile and flags["hs_aimlock_touch"] or flags["hs_lock"] and input_service:IsMouseButtonPressed(Enum["UserInputType"]["MouseButton2"]))
+
+                        if aimlock_active then
+                            local target = pick(false)
+
+                            if target then
+                                local model = my_model()
+
+                                if model then
+                                    local root = find_first_child(model, "HumanoidRootPart")
+                                    local humanoid = find_first_child(model, "Humanoid")
+
+                                    if root and humanoid then
+                                        local dist = flags["hs_aimlock_dist"] or 25
+                                        local direction = target["Position"] - root["Position"]
+                                        direction = Vector3["new"](direction["X"], 0, direction["Z"])
+
+                                        if direction["Magnitude"] <= dist and direction["Magnitude"] > 0.5 then
+                                            humanoid["Move"](humanoid, direction["Unit"], false)
+                                        end
+                                    end
+
+                                    if is_mobile then
+                                        local camPos = camera["CFrame"]["Position"]
+                                        local targetPos = target["Position"]
+                                        camera["CFrame"] = CFrame["new"](camPos, targetPos)
+                                    else
+                                        local screen = camera:WorldToViewportPoint(target["Position"])
+                                        local center = camera["ViewportSize"] / 2
+                                        mousemoverel((screen["X"] - center["X"]) * 0.35, (screen["Y"] - center["Y"]) * 0.35)
+                                    end
+                                end
+                            end
+                                end
+                            end
+
+                            if flags["hs_lock"] and input_service:IsMouseButtonPressed(Enum["UserInputType"]["MouseButton2"]) then
+                                local part = pick(false)
+
+                                if part then
+                                    local screen = camera:WorldToViewportPoint(part["Position"])
+                                    local center = camera["ViewportSize"] / 2
+
+                                    if not getgenv()["JUJU_UI"]["on"] then
+                                        mousemoverel((screen["X"] - center["X"]) * 0.35, (screen["Y"] - center["Y"]) * 0.35)
+                                    end
+                                end
+                            end
+                        elseif flags["hs_lock"] and input_service:IsMouseButtonPressed(Enum["UserInputType"]["MouseButton2"]) then
+                            local part = pick(false)
+
+                            if not part then
+                                return
+                            end
+
+                            local screen = camera:WorldToViewportPoint(part["Position"])
+                            local center = camera["ViewportSize"] / 2
+
+                            if getgenv()["JUJU_UI"]["on"] then
+                                local camPos = camera["CFrame"]["Position"]
+                                local targetPos = part["Position"]
+                                camera["CFrame"] = CFrame["new"](camPos, targetPos)
+                            else
+                                mousemoverel((screen["X"] - center["X"]) * 0.35, (screen["Y"] - center["Y"]) * 0.35)
+                            end
+
+                            if flags["hs_aimlock_move"] then
+                                local model = my_model()
+
+                                if model then
+                                    local root = find_first_child(model, "HumanoidRootPart")
+                                    local humanoid = find_first_child(model, "Humanoid")
+
+                                    if root and humanoid then
+                                        local dist = flags["hs_aimlock_dist"] or 25
+                                        local direction = part["Position"] - root["Position"]
+                                        direction = Vector3["new"](direction["X"], 0, direction["Z"])
+
+                                        if direction["Magnitude"] <= dist and direction["Magnitude"] > 0.5 then
+                                            humanoid["Move"](humanoid, direction["Unit"], false)
+                                        end
+                                    end
+                                end
+                            end
                         end
-
-                        local part = pick(false)
-
-                        if not part then
-                            return
                         end
-
-                        local screen = camera:WorldToViewportPoint(part["Position"])
-                        local center = camera["ViewportSize"] / 2
-
-                        mousemoverel((screen["X"] - center["X"]) * 0.35, (screen["Y"] - center["Y"]) * 0.35)
-                    end)
+                        end)
                 end
 
                 do
@@ -11249,16 +12266,29 @@ local game_data = nil; game_data = {
 
                         local wanted = flags["hypershot_skin"] and flags["hypershot_skin_name"] and flags["hypershot_skin_name"][1]
 
-                        if wanted and wanted ~= skin_applied then
-                            for _, tool in shared["Tools"] do
-                                if type(tool) == "table" then
-                                    tool["SkinData"] = {["SkinName"] = wanted}
+                        if wanted then
+                            local tools = shared["Tools"]
+                            local changed = false
+
+                            if type(tools) == "table" then
+                                for _, tool in tools do
+                                    if type(tool) == "table" then
+                                        local data = tool["SkinData"]
+
+                                        if type(data) ~= "table" or data["SkinName"] ~= wanted then
+                                            tool["SkinData"] = {["SkinName"] = wanted}
+                                            changed = true
+                                        end
+                                    end
                                 end
                             end
 
+                            if changed then
+                                new_notification("skin applied, switch weapons to see it", 1)
+                            end
+
                             skin_applied = wanted
-                            new_notification("skin applied, switch weapons to see it", 1)
-                        elseif not wanted then
+                        else
                             skin_applied = nil
                         end
                     end
@@ -11268,12 +12298,33 @@ local game_data = nil; game_data = {
                     local warned = {}
 
                     local function check(player)
-                        if player ~= local_player and player:GetAttribute("CanAccessAdminPanel") and not warned[player] then
-                            warned[player] = true
+                        if player == local_player or warned[player] then return end
 
-                            new_notification("moderator in server: " .. player["Name"], 3)
-                            wait(0.5)
-                            local_player:Kick("moderator in server: " .. player["Name"])
+                        local is_admin = false
+
+                        if player:GetAttribute("CanAccessAdminPanel") then
+                            is_admin = true
+                        end
+
+                        if not is_admin then
+                            for attr_name, attr_value in pairs(player:GetAttributes()) do
+                                local name_lower = tostring(attr_name):lower()
+
+                                if (name_lower:find("admin") or name_lower:find("mod") or name_lower:find("staff")) and (attr_value == true or (type(attr_value) == "number" and attr_value >= 1)) then
+                                    is_admin = true
+                                    break
+                                end
+                            end
+                        end
+
+                        if is_admin then
+                            warned[player] = true
+                            notify_admin(player, "admin attribute", math.huge, "CanAccessAdminPanel")
+
+                            if flags["hs_admin_kick"] then
+                                wait(0.5)
+                                local_player:Kick("moderator in server: " .. player["Name"])
+                            end
                         end
                     end
 
@@ -20783,15 +21834,15 @@ do
         menu_references["box_settings"] = menu_references["box"]:create_settings()
         menu_references["box_outline"] = menu_references["box_settings"]:create_element({["name"] = "outline"}, {["colorpicker"] = {["color_flag"] = "box_outline_color", ["transparency_flag"] = "box_outline_transparency", ["default_color"] = color3_fromrgb(30, 30, 30), ["default_transparency"] = 0}})
         menu_references["box_color"] = menu_references["box_settings"]:create_element({["name"] = "color"}, {["colorpicker"] = {["color_flag"] = "box_color", ["transparency_flag"] = "box_transparency", ["default_color"] = color3_fromrgb(255, 255, 255), ["default_transparency"] = 0}})
-        menu_references["enemy_box_color"] = menu_references["box_settings"]:create_element({["name"] = "enemy color"}, {["colorpicker"] = {["color_flag"] = "enemy_box_color", ["transparency_flag"] = "enemy_box_transparency", ["default_color"] = color3_fromrgb(255, 255, 255), ["default_transparency"] = 0}})
-        menu_references["friendly_box_color"] = menu_references["box_settings"]:create_element({["name"] = "friendly color"}, {["colorpicker"] = {["color_flag"] = "friendly_box_color", ["transparency_flag"] = "friendly_box_transparency", ["default_color"] = color3_fromrgb(255, 255, 255), ["default_transparency"] = 0}})
+        menu_references["enemy_box_color"] = menu_references["box_settings"]:create_element({["name"] = "enemy color"}, {["colorpicker"] = {["color_flag"] = "enemy_box_color", ["transparency_flag"] = "enemy_box_transparency", ["default_color"] = (game_data["esp_colors"] and game_data["esp_colors"]["enemy"]) or color3_fromrgb(255, 255, 255), ["default_transparency"] = 0}})
+        menu_references["friendly_box_color"] = menu_references["box_settings"]:create_element({["name"] = "friendly color"}, {["colorpicker"] = {["color_flag"] = "friendly_box_color", ["transparency_flag"] = "friendly_box_transparency", ["default_color"] = (game_data["esp_colors"] and game_data["esp_colors"]["friendly"]) or color3_fromrgb(255, 255, 255), ["default_transparency"] = 0}})
 
     menu_references["name"] = menu_references["esp_section"]:create_element({["name"] = "name"}, {["toggle"] = {["flag"] = "name"}})
         menu_references["name_settings"] = menu_references["name"]:create_settings()
         menu_references["name_use_display"] = menu_references["name_settings"]:create_element({["name"] = "use display name"}, {["toggle"] = {["flag"] = "name_use_display"}})
         menu_references["name_color"] = menu_references["name_settings"]:create_element({["name"] = "color"}, {["colorpicker"] = {["color_flag"] = "name_color", ["transparency_flag"] = "name_transparency", ["default_color"] = color3_fromrgb(255, 255, 255), ["default_transparency"] = 0}})
-        menu_references["enemy_name_color"] = menu_references["name_settings"]:create_element({["name"] = "enemy color"}, {["colorpicker"] = {["color_flag"] = "enemy_name_color", ["transparency_flag"] = "enemy_name_transparency", ["default_color"] = color3_fromrgb(255, 255, 255), ["default_transparency"] = 0}})
-        menu_references["friendly_name_color"] = menu_references["name_settings"]:create_element({["name"] = "friendly color"}, {["colorpicker"] = {["color_flag"] = "friendly_name_color", ["transparency_flag"] = "friendly_name_transparency", ["default_color"] = color3_fromrgb(255, 255, 255), ["default_transparency"] = 0}})
+        menu_references["enemy_name_color"] = menu_references["name_settings"]:create_element({["name"] = "enemy color"}, {["colorpicker"] = {["color_flag"] = "enemy_name_color", ["transparency_flag"] = "enemy_name_transparency", ["default_color"] = (game_data["esp_colors"] and game_data["esp_colors"]["enemy"]) or color3_fromrgb(255, 255, 255), ["default_transparency"] = 0}})
+        menu_references["friendly_name_color"] = menu_references["name_settings"]:create_element({["name"] = "friendly color"}, {["colorpicker"] = {["color_flag"] = "friendly_name_color", ["transparency_flag"] = "friendly_name_transparency", ["default_color"] = (game_data["esp_colors"] and game_data["esp_colors"]["friendly"]) or color3_fromrgb(255, 255, 255), ["default_transparency"] = 0}})
 
     menu_references["image"] = menu_references["esp_section"]:create_element({["name"] = "image"}, {["toggle"] = {["flag"] = "image"}})
         menu_references["image_settings"] = menu_references["image"]:create_settings()
@@ -29084,6 +30135,7 @@ do
             end
 
             flags[flag] = value
+            do local mark = menu["mark_dirty"]; if mark then mark() end end
         end),
         get_flag = LPH_NO_VIRTUALIZE(function(flag)
             if flag == "author" or flag == "date" or flag == "loaded_addons" or flag == nil then
@@ -29718,5 +30770,156 @@ do
     if autoload and isfile("juju.lol reborn/configs/"..autoload..".cfg") then
         spawn(menu["load_config"], autoload)
         menu["new_notification"]("autoloaded config "..autoload, 1)
+    elseif menu["auto_save"] and isfile("juju.lol reborn/configs/autosave.cfg") then
+        spawn(menu["load_config"], "autosave")
+        menu["new_notification"]("restored autosave", 1)
+    end
+
+    -- > ( auto save )
+
+    do
+        local name = "autosave"
+        local settle_time = 5
+        local quiet_time = 3
+
+        local env = getgenv()
+        local alive = true
+        local started = false
+        local pending = false
+        local last_change = 0
+        local last_state = nil
+
+        local function snapshot()
+            local keys = {}
+
+            for flag in flags do
+                if type(flag) == "string" and flag:sub(1, 1) ~= "!" then
+                    keys[#keys + 1] = flag
+                end
+            end
+
+            table.sort(keys)
+
+            local parts = {}
+
+            for i = 1, #keys do
+                local value = flags[keys[i]]
+                local kind = typeof(value)
+                local text
+
+                if kind == "EnumItem" then
+                    text = value["Name"]
+                elseif kind == "table" then
+                    local ok, encoded = pcall(http_service["JSONEncode"], http_service, value)
+                    text = ok and encoded or tostring(value)
+                else
+                    text = tostring(value)
+                end
+
+                parts[i] = keys[i] .. "=" .. text
+            end
+
+            return table.concat(parts, "\n")
+        end
+
+        local function save()
+            return pcall(menu["save_config"], name)
+        end
+
+        -- Called by the flag writers (menu elements, set_flag, hud drag). It only records the time of the change
+        -- and starts one waiter; the snapshot and the file write happen once, after the changes stop.
+        menu["mark_dirty"] = function()
+            if not started or not alive or not menu["auto_save"] then
+                return
+            end
+
+            last_change = clock()
+
+            if pending then
+                return
+            end
+
+            pending = true
+
+            spawn(function()
+                while alive and clock() - last_change < quiet_time do
+                    wait(math.max(0.1, quiet_time - (clock() - last_change)))
+                end
+
+                pending = false
+
+                if not alive or not menu["auto_save"] then
+                    return
+                end
+
+                local state = snapshot()
+
+                if state ~= last_state and save() then
+                    last_state = state
+                end
+            end)
+        end
+
+        local reload_source = 'if not game:IsLoaded() then game.Loaded:Wait() end loadstring(game:HttpGet("https://raw.githubusercontent.com/barbergaming/juju-lol-reborn/main/dist/loader.lua"))()'
+        local queue = env["queue_on_teleport"] or env["queueonteleport"]
+            or (env["syn"] and env["syn"]["queue_on_teleport"])
+            or (env["fluxus"] and env["fluxus"]["queue_on_teleport"])
+        local queued = false
+        local teleport_connection = nil
+
+        if queue then
+            local local_user = cloneref(game:GetService("Players"))["LocalPlayer"]
+
+            teleport_connection = local_user["OnTeleport"]:Connect(function(state)
+                if queued or not menu["auto_save"] then
+                    return
+                end
+
+                if state == Enum.TeleportState.Failed then
+                    return
+                end
+
+                queued = true
+
+                if started then
+                    save()
+                end
+
+                pcall(queue, reload_source)
+            end)
+        else
+            menu["new_notification"]("reload after teleport unavailable: no queue_on_teleport", 1)
+        end
+
+        local previous_unload = env["_JUJU"]
+
+        if previous_unload then
+            env["_JUJU"] = function()
+                alive = false
+                menu["mark_dirty"] = nil
+
+                if teleport_connection then
+                    teleport_connection:Disconnect()
+                    teleport_connection = nil
+                end
+
+                if started and menu["auto_save"] then
+                    save()
+                end
+
+                previous_unload()
+            end
+        end
+
+        spawn(function()
+            wait(settle_time)
+
+            if not alive then
+                return
+            end
+
+            last_state = snapshot()
+            started = true
+        end)
     end
 end
