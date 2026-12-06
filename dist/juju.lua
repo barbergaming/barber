@@ -10566,8 +10566,8 @@ local game_data = nil; game_data = {
 
                 main:create_tab("hypershot")
 
-                local aim = main:create_section("hypershot", "aim", 1, 0.72, 0)
-                local shoot = main:create_section("hypershot", "shoot", 1, 0.28, 0.72)
+                local aim = main:create_section("hypershot", "aim", 1, 0.5, 0)
+                local shoot = main:create_section("hypershot", "shoot", 1, 0.5, 0.5)
                 local see = main:create_section("hypershot", "see", 2, 0.3, 0)
                 local weapon = main:create_section("hypershot", "weapon", 2, 0.46, 0.3)
                 local extra = main:create_section("hypershot", "extra", 2, 0.24, 0.76)
@@ -10586,28 +10586,34 @@ local game_data = nil; game_data = {
                 shoot:create_element({["name"] = "auto shoot"}, {["toggle"] = {["flag"] = "hs_shoot"}})
                 shoot:create_element({["name"] = "auto reload"}, {["toggle"] = {["flag"] = "hs_reload"}})
 
-                local knife = aim:create_element({["name"] = "knife bot (quick melee)"}, {["toggle"] = {["flag"] = "hs_knife"}})
+                local knife = shoot:create_element({["name"] = "knife bot (quick melee)"}, {["toggle"] = {["flag"] = "hs_knife"}})
                 local knife_settings = knife:create_settings()
 
                 knife_settings:create_element({["name"] = "auto swing"}, {["toggle"] = {["flag"] = "hs_knife_swing", ["default"] = true}})
                 knife_settings:create_element({["name"] = "range"}, {["slider"] = {["flag"] = "hs_knife_range", ["min"] = 3, ["max"] = 40, ["suffix"] = " studs", ["default"] = 10}})
                 knife_settings:create_element({["name"] = "swing delay"}, {["slider"] = {["flag"] = "hs_knife_delay", ["min"] = 50, ["max"] = 2000, ["suffix"] = " ms", ["default"] = 500}})
                 knife_settings:create_element({["name"] = "silent (face only for the swing)"}, {["toggle"] = {["flag"] = "hs_knife_silent", ["default"] = true}})
-                knife_settings:create_element({["name"] = "silent hold"}, {["slider"] = {["flag"] = "hs_knife_hold", ["min"] = 1, ["max"] = 6, ["suffix"] = " frames", ["default"] = 1}})
-                knife_settings:create_element({["name"] = "prediction (moving targets)"}, {["toggle"] = {["flag"] = "hs_knife_predict", ["default"] = true}})
-                knife_settings:create_element({["name"] = "prediction lead"}, {["slider"] = {["flag"] = "hs_knife_lead", ["min"] = 0, ["min_text"] = "auto", ["max"] = 300, ["suffix"] = " ms", ["default"] = 0}})
-                knife_settings:create_element({["name"] = "friendly fire"}, {["toggle"] = {["flag"] = "hs_knife_ff"}})
                 knife_settings:create_element({["name"] = "press method"}, {["dropdown"] = {["flag"] = "hs_knife_method", ["options"] = {"signal", "tap"}, ["default"] = {"signal"}, ["multi"] = false, ["requires_one"] = true}})
-                knife_settings:create_element({["name"] = "swing debug (notifications)"}, {["toggle"] = {["flag"] = "hs_knife_debug"}})
-                knife_ui["dump"] = knife_settings:create_element({["name"] = "dump melee api"}, {["button"] = {}})
-                knife_settings:create_element({["name"] = "log network calls"}, {["toggle"] = {["flag"] = "hs_net_log"}})
-                knife_ui["save_log"] = knife_settings:create_element({["name"] = "save network log"}, {["button"] = {}})
 
-                local knife_cam = aim:create_element({["name"] = "knife camera lock"}, {["toggle"] = {["flag"] = "hs_knife_cam"}})
+                local knife_predict = shoot:create_element({["name"] = "knife prediction"}, {["toggle"] = {["flag"] = "hs_knife_predict", ["default"] = true}})
+                local knife_predict_settings = knife_predict:create_settings()
+
+                knife_predict_settings:create_element({["name"] = "lead"}, {["slider"] = {["flag"] = "hs_knife_lead", ["min"] = 0, ["min_text"] = "auto", ["max"] = 300, ["suffix"] = " ms", ["default"] = 0}})
+
+                local knife_cam = shoot:create_element({["name"] = "knife camera lock"}, {["toggle"] = {["flag"] = "hs_knife_cam"}})
                 local knife_cam_settings = knife_cam:create_settings()
 
                 knife_cam_settings:create_element({["name"] = "lock distance"}, {["slider"] = {["flag"] = "hs_knife_cam_dist", ["min"] = 3, ["max"] = 100, ["suffix"] = " studs", ["default"] = 25}})
                 knife_cam_settings:create_element({["name"] = "lock smoothing"}, {["slider"] = {["flag"] = "hs_knife_cam_smooth", ["min"] = 0, ["min_text"] = "instant", ["max"] = 95, ["suffix"] = "%", ["default"] = 0}})
+
+                shoot:create_element({["name"] = "knife friendly fire"}, {["toggle"] = {["flag"] = "hs_knife_ff"}})
+
+                local knife_tools = shoot:create_element({["name"] = "knife debug + tools"}, {["toggle"] = {["flag"] = "hs_knife_debug"}})
+                local knife_tools_settings = knife_tools:create_settings()
+
+                knife_ui["dump"] = knife_tools_settings:create_element({["name"] = "dump melee api"}, {["button"] = {}})
+                knife_tools_settings:create_element({["name"] = "log network calls"}, {["toggle"] = {["flag"] = "hs_net_log"}})
+                knife_ui["save_log"] = knife_tools_settings:create_element({["name"] = "save network log"}, {["button"] = {}})
 
                 see:create_element({["name"] = "see players"}, {["toggle"] = {["flag"] = "hs_esp"}})
                 see:create_element({["name"] = "lines to players"}, {["toggle"] = {["flag"] = "hs_lines"}})
@@ -10966,11 +10972,13 @@ local game_data = nil; game_data = {
                 -- Silent: for the swing only, the camera is turned toward the enemy and its rotation is put back before the next
                 -- frame is rendered. NOT confirmed: that the game reads the swing direction from the camera at press time.
                 -- Camera lock: while the nearest enemy is inside "lock distance" the camera is kept on it; outside, nothing is written.
-                -- UNCALIBRATED: LOCK_RELEASE_PAD, MAX_TRACK_SPEED, MAX_LEAD, the 1.5 reach slack and the auto lead (half the ping).
+                -- UNCALIBRATED: LOCK_RELEASE_PAD, MAX_TRACK_SPEED, MAX_LEAD, REACH_SLACK, SILENT_HOLD_FRAMES and the auto lead (half the ping).
+                -- Nothing touches the camera unless knife camera lock or silent swinging is switched on: the camera-lock render step is only bound while a target is locked.
                 local LOCK_RELEASE_PAD = 2
                 local MAX_TRACK_SPEED = 250
                 local MAX_LEAD = 0.25
                 local REACH_SLACK = 1.5
+                local SILENT_HOLD_FRAMES = 1
                 local PRESS_ORDER = {"Activated", "MouseButton1Click", "MouseButton1Down", "TouchTap"}
 
                 local virtual_input = nil
@@ -11282,7 +11290,7 @@ local game_data = nil; game_data = {
 
                             if flags["hs_knife_silent"] then
                                 cam["CFrame"] = CFrame["lookAt"](saved["Position"], aim)
-                                schedule_restore(cam, saved, math["max"](floor(flags["hs_knife_hold"] or 1), 1))
+                                schedule_restore(cam, saved, SILENT_HOLD_FRAMES)
                             end
                         end
                     end
@@ -11315,14 +11323,62 @@ local game_data = nil; game_data = {
                 local swing_count = 0
                 local reported = nil
                 local lock_model = nil
+                local lock_bound = false
                 local step_error = nil
+
+                local function cam_step()
+                    local model = lock_model
+
+                    if not model or not flags["hs_knife_cam"] then
+                        return
+                    end
+
+                    local cam = workspace["CurrentCamera"]
+                    local root = model["Parent"] and root_of(model)
+
+                    if not cam or not root then
+                        return
+                    end
+
+                    local origin = cam["CFrame"]["Position"]
+                    local to = root["Position"]
+
+                    if (to - origin)["Magnitude"] < 0.05 then
+                        return
+                    end
+
+                    local goal = CFrame["lookAt"](origin, to)
+                    local smooth = (flags["hs_knife_cam_smooth"] or 0) / 100
+
+                    cam["CFrame"] = smooth > 0 and cam["CFrame"]:Lerp(goal, 1 - smooth) or goal
+                end
+
+                local function set_lock(model)
+                    lock_model = model
+
+                    if model and not lock_bound then
+                        lock_bound = true
+
+                        pcall(function()
+                            run_service:UnbindFromRenderStep("hypershot_knife_cam")
+                        end)
+
+                        run_service:BindToRenderStep("hypershot_knife_cam", Enum["RenderPriority"]["Camera"]["Value"] + 3, cam_step)
+                    elseif not model and lock_bound then
+                        lock_bound = false
+
+                        pcall(function()
+                            run_service:UnbindFromRenderStep("hypershot_knife_cam")
+                        end)
+                    end
+                end
 
                 local function step()
                     local want_swing = flags["hs_knife"] and flags["hs_knife_swing"]
                     local want_lock = flags["hs_knife_cam"]
 
                     if not (want_swing or want_lock) then
-                        lock_model = nil
+                        set_lock(nil)
                         reported = nil
 
                         return
@@ -11331,7 +11387,7 @@ local game_data = nil; game_data = {
                     local me = self_model()
 
                     if not me or me:GetAttribute("Alive") == false or (shared and (shared["Dead"] or shared["Swapping"])) then
-                        lock_model = nil
+                        set_lock(nil)
 
                         return
                     end
@@ -11340,7 +11396,7 @@ local game_data = nil; game_data = {
                     local target, root, gap, my_position, my_velocity = scan(me, now)
 
                     if not target then
-                        lock_model = nil
+                        set_lock(nil)
 
                         return
                     end
@@ -11348,9 +11404,9 @@ local game_data = nil; game_data = {
                     if want_lock then
                         local limit = (flags["hs_knife_cam_dist"] or 25) + (lock_model == target and LOCK_RELEASE_PAD or 0)
 
-                        lock_model = gap <= limit and target or nil
+                        set_lock(gap <= limit and target or nil)
                     else
-                        lock_model = nil
+                        set_lock(nil)
                     end
 
                     if not want_swing or swing_busy or now - last_swing < (flags["hs_knife_delay"] or 500) / 1000 then
@@ -11410,37 +11466,6 @@ local game_data = nil; game_data = {
                         step_error = tostring(err)
                         warn("juju: knife bot step failed: " .. step_error)
                     end
-                end)
-
-                pcall(function()
-                    run_service:UnbindFromRenderStep("hypershot_knife_cam")
-                end)
-
-                run_service:BindToRenderStep("hypershot_knife_cam", Enum["RenderPriority"]["Camera"]["Value"] + 3, function()
-                    local model = lock_model
-
-                    if not model or not flags["hs_knife_cam"] then
-                        return
-                    end
-
-                    local cam = workspace["CurrentCamera"]
-                    local root = model["Parent"] and root_of(model)
-
-                    if not cam or not root then
-                        return
-                    end
-
-                    local origin = cam["CFrame"]["Position"]
-                    local to = root["Position"]
-
-                    if (to - origin)["Magnitude"] < 0.05 then
-                        return
-                    end
-
-                    local goal = CFrame["lookAt"](origin, to)
-                    local smooth = (flags["hs_knife_cam_smooth"] or 0) / 100
-
-                    cam["CFrame"] = smooth > 0 and cam["CFrame"]:Lerp(goal, 1 - smooth) or goal
                 end)
 
                 spawn(function()
@@ -12057,11 +12082,56 @@ local game_data = nil; game_data = {
                         end
 
                         hs_last_state = text
-                        print("[juju aim] " .. text)
-                        pcall(new_notification, "aim: " .. text, 1)
+
+                        -- console only, and only with JUJU_DEBUG: no on-screen notifications
+                        if getgenv()["JUJU_DEBUG"] then
+                            print("[juju aim] " .. text)
+                        end
                     end
 
-                    print("[juju aim] hypershot aim/chase module loaded (build 3)")
+                    -- The lock keeps its target instead of repeating the fov-circle test every frame. The game resets the view
+                    -- each frame, so with a small circle the target kept falling outside it and the lock dropped after a moment.
+                    -- UNCALIBRATED: grace (seconds a hidden target is kept) and max_distance (studs).
+                    local hs_sticky = {["target"] = nil, ["lost"] = nil, ["grace"] = 0.6, ["max_distance"] = 300}
+
+                    local function hs_sticky_part()
+                        local model = hs_sticky["target"]
+
+                        if not model then
+                            return nil
+                        end
+
+                        local part = model["Parent"] and targetable(model, aim_team()) and aim_part(model, camera["ViewportSize"] / 2)
+
+                        if not part then
+                            hs_sticky["target"] = nil
+                            hs_sticky["lost"] = nil
+
+                            return nil
+                        end
+
+                        local origin = camera["CFrame"]["Position"]
+
+                        if (part["Position"] - origin)["Magnitude"] > hs_sticky["max_distance"] then
+                            hs_sticky["target"] = nil
+                            hs_sticky["lost"] = nil
+
+                            return nil
+                        end
+
+                        if visible(part["Position"], origin) then
+                            hs_sticky["lost"] = nil
+                        elseif not hs_sticky["lost"] then
+                            hs_sticky["lost"] = clock()
+                        elseif clock() - hs_sticky["lost"] > hs_sticky["grace"] then
+                            hs_sticky["target"] = nil
+                            hs_sticky["lost"] = nil
+
+                            return nil
+                        end
+
+                        return part
+                    end
                     local hs_hooked = {}
                     local hs_controls = nil
 
@@ -12274,11 +12344,22 @@ local game_data = nil; game_data = {
 
                         if not holding then
                             hs_state("idle (hold right click with aim lock on, or turn on aimlock touch)")
+                            hs_sticky["target"] = nil
+                            hs_sticky["lost"] = nil
                             hs_stop_forward()
                             return
                         end
 
-                        local part = pick(false)
+                        local part = hs_sticky_part()
+
+                        if not part then
+                            part = pick(false)
+
+                            if part then
+                                hs_sticky["target"] = part["Parent"]
+                                hs_sticky["lost"] = nil
+                            end
+                        end
 
                         if not part then
                             hs_state("no target (nothing inside the fov circle that passes the team/alive checks)")
@@ -12519,28 +12600,12 @@ local game_data = nil; game_data = {
                     local warned = {}
 
                     local function check(player)
-                        if player == local_player or warned[player] then return end
-
-                        local is_admin = false
-
-                        if player:GetAttribute("CanAccessAdminPanel") then
-                            is_admin = true
-                        end
-
-                        if not is_admin then
-                            for attr_name, attr_value in pairs(player:GetAttributes()) do
-                                local name_lower = tostring(attr_name):lower()
-
-                                if (name_lower:find("admin") or name_lower:find("mod") or name_lower:find("staff")) and (attr_value == true or (type(attr_value) == "number" and attr_value >= 1)) then
-                                    is_admin = true
-                                    break
-                                end
-                            end
-                        end
-
-                        if is_admin then
+                        if player ~= local_player and player:GetAttribute("CanAccessAdminPanel") and not warned[player] then
                             warned[player] = true
-                            notify_admin(player, "admin attribute", math.huge, "CanAccessAdminPanel")
+                            admin_staff[player] = math.huge
+                            refresh_admin_status()
+
+                            new_notification("moderator in server: " .. player["Name"], 3)
 
                             if flags["hs_admin_kick"] then
                                 wait(0.5)
