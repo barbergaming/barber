@@ -5,7 +5,7 @@
 juju brought back for da hood copies and more games. free, open source, made by #pepiguzman. original juju by xander.
 
 ```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/YOUR_GITHUB_USERNAME/juju-lol-reborn/main/dist/loader.lua"))()
+loadstring(game:HttpGet("https://raw.githubusercontent.com/barbergaming/barber/main/dist/loader.lua"))()
 ```
 
 ## auto save
