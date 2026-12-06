@@ -10575,8 +10575,6 @@ local game_data = nil; game_data = {
                 aim:create_element({["name"] = "silent aim"}, {["toggle"] = {["flag"] = "hs_silent"}})
                 aim:create_element({["name"] = "aim lock (hold right click)"}, {["toggle"] = {["flag"] = "hs_lock"}})
                 aim:create_element({["name"] = "aimlock touch (mobile)"}, {["toggle"] = {["flag"] = "hs_aimlock_touch", ["default"] = false}})
-                aim:create_element({["name"] = "aimlock"}, {["toggle"] = {["flag"] = "hs_aimlock_move", ["default"] = false}})
-                aim:create_element({["name"] = "aimlock distance"}, {["slider"] = {["flag"] = "hs_aimlock_dist", ["min"] = 1, ["max"] = 50, ["suffix"] = " studs", ["default"] = 25}})
                 aim:create_element({["name"] = "rage mode (ignore circle)"}, {["toggle"] = {["flag"] = "hs_rage"}})
                 aim:create_element({["name"] = "friendly fire"}, {["toggle"] = {["flag"] = "hs_ff"}})
                 aim:create_element({["name"] = "aim at"}, {["dropdown"] = {["flag"] = "hs_bone", ["options"] = {"head", "chest", "closest", "random"}, ["default"] = {"head"}, ["multi"] = false, ["requires_one"] = true}})
@@ -10594,26 +10592,16 @@ local game_data = nil; game_data = {
                 knife_settings:create_element({["name"] = "swing delay"}, {["slider"] = {["flag"] = "hs_knife_delay", ["min"] = 50, ["max"] = 2000, ["suffix"] = " ms", ["default"] = 500}})
                 knife_settings:create_element({["name"] = "silent (face only for the swing)"}, {["toggle"] = {["flag"] = "hs_knife_silent", ["default"] = true}})
                 knife_settings:create_element({["name"] = "press method"}, {["dropdown"] = {["flag"] = "hs_knife_method", ["options"] = {"signal", "tap"}, ["default"] = {"signal"}, ["multi"] = false, ["requires_one"] = true}})
+                knife_ui["dump"] = knife_settings:create_element({["name"] = "dump melee api"}, {["button"] = {}})
+                knife_settings:create_element({["name"] = "log network calls"}, {["toggle"] = {["flag"] = "hs_net_log"}})
+                knife_ui["save_log"] = knife_settings:create_element({["name"] = "save network log"}, {["button"] = {}})
 
                 local knife_predict = shoot:create_element({["name"] = "knife prediction"}, {["toggle"] = {["flag"] = "hs_knife_predict", ["default"] = true}})
                 local knife_predict_settings = knife_predict:create_settings()
 
                 knife_predict_settings:create_element({["name"] = "lead"}, {["slider"] = {["flag"] = "hs_knife_lead", ["min"] = 0, ["min_text"] = "auto", ["max"] = 300, ["suffix"] = " ms", ["default"] = 0}})
 
-                local knife_cam = shoot:create_element({["name"] = "knife camera lock"}, {["toggle"] = {["flag"] = "hs_knife_cam"}})
-                local knife_cam_settings = knife_cam:create_settings()
-
-                knife_cam_settings:create_element({["name"] = "lock distance"}, {["slider"] = {["flag"] = "hs_knife_cam_dist", ["min"] = 3, ["max"] = 100, ["suffix"] = " studs", ["default"] = 25}})
-                knife_cam_settings:create_element({["name"] = "lock smoothing"}, {["slider"] = {["flag"] = "hs_knife_cam_smooth", ["min"] = 0, ["min_text"] = "instant", ["max"] = 95, ["suffix"] = "%", ["default"] = 0}})
-
                 shoot:create_element({["name"] = "knife friendly fire"}, {["toggle"] = {["flag"] = "hs_knife_ff"}})
-
-                local knife_tools = shoot:create_element({["name"] = "knife debug + tools"}, {["toggle"] = {["flag"] = "hs_knife_debug"}})
-                local knife_tools_settings = knife_tools:create_settings()
-
-                knife_ui["dump"] = knife_tools_settings:create_element({["name"] = "dump melee api"}, {["button"] = {}})
-                knife_tools_settings:create_element({["name"] = "log network calls"}, {["toggle"] = {["flag"] = "hs_net_log"}})
-                knife_ui["save_log"] = knife_tools_settings:create_element({["name"] = "save network log"}, {["button"] = {}})
 
                 see:create_element({["name"] = "see players"}, {["toggle"] = {["flag"] = "hs_esp"}})
                 see:create_element({["name"] = "lines to players"}, {["toggle"] = {["flag"] = "hs_lines"}})
@@ -10971,9 +10959,8 @@ local game_data = nil; game_data = {
                 -- reported by you as working). resolve_swing() above stays only as a fallback when no button exists.
                 -- Silent: for the swing only, the camera is turned toward the enemy and its rotation is put back before the next
                 -- frame is rendered. NOT confirmed: that the game reads the swing direction from the camera at press time.
-                -- Camera lock: while the nearest enemy is inside "lock distance" the camera is kept on it; outside, nothing is written.
                 -- UNCALIBRATED: LOCK_RELEASE_PAD, MAX_TRACK_SPEED, MAX_LEAD, REACH_SLACK, SILENT_HOLD_FRAMES and the auto lead (half the ping).
-                -- Nothing touches the camera unless knife camera lock or silent swinging is switched on: the camera-lock render step is only bound while a target is locked.
+                -- Nothing touches the camera unless silent swinging is on. (knife camera lock from the newer build was not ported.)
                 local LOCK_RELEASE_PAD = 2
                 local MAX_TRACK_SPEED = 250
                 local MAX_LEAD = 0.25
@@ -11322,63 +11309,10 @@ local game_data = nil; game_data = {
                 local swing_busy = false
                 local swing_count = 0
                 local reported = nil
-                local lock_model = nil
-                local lock_bound = false
                 local step_error = nil
 
-                local function cam_step()
-                    local model = lock_model
-
-                    if not model or not flags["hs_knife_cam"] then
-                        return
-                    end
-
-                    local cam = workspace["CurrentCamera"]
-                    local root = model["Parent"] and root_of(model)
-
-                    if not cam or not root then
-                        return
-                    end
-
-                    local origin = cam["CFrame"]["Position"]
-                    local to = root["Position"]
-
-                    if (to - origin)["Magnitude"] < 0.05 then
-                        return
-                    end
-
-                    local goal = CFrame["lookAt"](origin, to)
-                    local smooth = (flags["hs_knife_cam_smooth"] or 0) / 100
-
-                    cam["CFrame"] = smooth > 0 and cam["CFrame"]:Lerp(goal, 1 - smooth) or goal
-                end
-
-                local function set_lock(model)
-                    lock_model = model
-
-                    if model and not lock_bound then
-                        lock_bound = true
-
-                        pcall(function()
-                            run_service:UnbindFromRenderStep("hypershot_knife_cam")
-                        end)
-
-                        run_service:BindToRenderStep("hypershot_knife_cam", Enum["RenderPriority"]["Camera"]["Value"] + 3, cam_step)
-                    elseif not model and lock_bound then
-                        lock_bound = false
-
-                        pcall(function()
-                            run_service:UnbindFromRenderStep("hypershot_knife_cam")
-                        end)
-                    end
-                end
-
                 local function step()
-                    local want_swing = flags["hs_knife"] and flags["hs_knife_swing"]
-                    local want_lock = flags["hs_knife_cam"]
-
-                    if not (want_swing or want_lock) then
-                        set_lock(nil)
+                    if not (flags["hs_knife"] and flags["hs_knife_swing"]) then
                         reported = nil
 
                         return
@@ -11387,8 +11321,6 @@ local game_data = nil; game_data = {
                     local me = self_model()
 
                     if not me or me:GetAttribute("Alive") == false or (shared and (shared["Dead"] or shared["Swapping"])) then
-                        set_lock(nil)
-
                         return
                     end
 
@@ -11396,20 +11328,10 @@ local game_data = nil; game_data = {
                     local target, root, gap, my_position, my_velocity = scan(me, now)
 
                     if not target then
-                        set_lock(nil)
-
                         return
                     end
 
-                    if want_lock then
-                        local limit = (flags["hs_knife_cam_dist"] or 25) + (lock_model == target and LOCK_RELEASE_PAD or 0)
-
-                        set_lock(gap <= limit and target or nil)
-                    else
-                        set_lock(nil)
-                    end
-
-                    if not want_swing or swing_busy or now - last_swing < (flags["hs_knife_delay"] or 500) / 1000 then
+                    if swing_busy or now - last_swing < (flags["hs_knife_delay"] or 500) / 1000 then
                         return
                     end
 
@@ -11436,13 +11358,9 @@ local game_data = nil; game_data = {
 
                     last_swing = now
                     swing_busy = true
-                    swing_count += 1
-
-                    local number = swing_count
-                    local name = target["Name"]
 
                     spawn(function()
-                        local ok, label, off = pcall(do_swing, aim)
+                        local ok, label = pcall(do_swing, aim)
 
                         swing_busy = false
 
@@ -11451,10 +11369,6 @@ local game_data = nil; game_data = {
                         if reported ~= state then
                             reported = state
                             new_notification(ok and ("knife bot swing via " .. label) or ("knife bot " .. state), ok and 1 or 3)
-                        end
-
-                        if flags["hs_knife_debug"] and number <= 25 then
-                            new_notification(string.format("swing #%d %s: gap %.1f, predicted %.1f, camera was off %s deg, silent=%s", number, name, gap, reach, off and string.format("%.0f", off) or "?", tostring(flags["hs_knife_silent"] == true)), 1)
                         end
                     end)
                 end
@@ -12067,28 +11981,6 @@ local game_data = nil; game_data = {
                         return line
                     end
 
-                    local hs_cal = {kx = nil, ky = nil, busy = false, acc_x = 0, acc_y = 0}
-                    local HS_CHASE_STOP = 3
-                    local HS_ALIGN = math.rad(10)
-                    local hs_moving = false
-                    local hs_key_down = false
-                    local hs_forward = false
-                    local hs_last_state = nil
-
-                    -- prints (and notifies) only when the stage changes, so you can see where the lock stops working
-                    local function hs_state(text)
-                        if text == hs_last_state then
-                            return
-                        end
-
-                        hs_last_state = text
-
-                        -- console only, and only with JUJU_DEBUG: no on-screen notifications
-                        if getgenv()["JUJU_DEBUG"] then
-                            print("[juju aim] " .. text)
-                        end
-                    end
-
                     -- The lock keeps its target instead of repeating the fov-circle test every frame. The game resets the view
                     -- each frame, so with a small circle the target kept falling outside it and the lock dropped after a moment.
                     -- UNCALIBRATED: grace (seconds a hidden target is kept) and max_distance (studs).
@@ -12132,169 +12024,6 @@ local game_data = nil; game_data = {
 
                         return part
                     end
-                    local hs_hooked = {}
-                    local hs_controls = nil
-
-                    -- Touch players move with the on-screen thumbstick, not keys. While chasing, the active control module
-                    -- reports "forward" (camera relative) instead of the thumbstick; otherwise it passes the real input through.
-                    local function hs_hook_move_vector()
-                        if hs_controls == nil then
-                            hs_controls = false
-
-                            pcall(function()
-                                local scripts = find_first_child(local_player, "PlayerScripts")
-                                local module = scripts and find_first_child(scripts, "PlayerModule")
-
-                                if module then
-                                    hs_controls = require(module):GetControls() or false
-                                end
-                            end)
-                        end
-
-                        local active = hs_controls and hs_controls["activeControlModule"]
-
-                        if type(active) == "table" and not hs_hooked[active] and type(active["GetMoveVector"]) == "function" then
-                            local original = active["GetMoveVector"]
-
-                            hs_hooked[active] = true
-
-                            rawset(active, "GetMoveVector", function(self, ...)
-                                if hs_forward then
-                                    return Vector3["new"](0, 0, -1)
-                                end
-
-                                return original(self, ...)
-                            end)
-                        end
-                    end
-
-                    local function hs_wrap(angle)
-                        return (angle + math.pi) % (2 * math.pi) - math.pi
-                    end
-
-                    local function hs_calibrate()
-                        if hs_cal.busy or not mousemoverel then
-                            return
-                        end
-
-                        hs_cal.busy = true
-
-                        task.spawn(function()
-                            local px = 100
-                            local cam = workspace["CurrentCamera"]
-
-                            local function heading(look) return math.atan2(look["X"], look["Z"]) end
-                            local function pitch_of(look) return math.asin(math.clamp(look["Y"], -1, 1)) end
-
-                            local look0 = cam["CFrame"]["LookVector"]
-                            mousemoverel(px, 0)
-                            task.wait(0.2)
-                            local look1 = cam["CFrame"]["LookVector"]
-                            mousemoverel(-px, 0)
-                            task.wait(0.2)
-                            local kx = -hs_wrap(heading(look1) - heading(look0)) / px
-
-                            local p0 = pitch_of(cam["CFrame"]["LookVector"])
-                            mousemoverel(0, px)
-                            task.wait(0.2)
-                            local p1 = pitch_of(cam["CFrame"]["LookVector"])
-                            mousemoverel(0, -px)
-                            task.wait(0.2)
-                            local ky = (p1 - p0) / px
-
-                            if math.abs(kx) > 1e-5 and math.abs(ky) > 1e-5 then
-                                hs_cal.kx, hs_cal.ky = kx, ky
-                                print("[juju aim] mouse calibrated: " .. kx .. " / " .. ky .. " rad per pixel")
-                            else
-                                print("[juju aim] mouse calibration failed: the view did not react to mousemoverel")
-                            end
-
-                            hs_cal.busy = false
-                        end)
-                    end
-
-                    -- turns the view toward `position`; returns the horizontal angle error in radians (positive = target is to the right)
-                    local function hs_aim_at(position, mobile)
-                        local cam = workspace["CurrentCamera"]
-                        local cf = cam["CFrame"]
-                        local v = cf:PointToObjectSpace(position)
-                        local yaw = math.atan2(v["X"], -v["Z"])
-                        local pitch = math.atan2(v["Y"], math.sqrt(v["X"] * v["X"] + v["Z"] * v["Z"]))
-
-                        if mobile or not mousemoverel then
-                            cam["CFrame"] = CFrame["lookAt"](cf["Position"], position)
-                            return 0
-                        end
-
-                        if not hs_cal.kx then
-                            hs_calibrate()
-                            return yaw
-                        end
-
-                        if hs_cal.busy then
-                            return yaw
-                        end
-
-                        hs_cal.acc_x += math.clamp(yaw / hs_cal.kx * 0.5, -300, 300)
-                        hs_cal.acc_y += math.clamp(pitch / hs_cal.ky * 0.5, -300, 300)
-
-                        local ix = hs_cal.acc_x >= 0 and math.floor(hs_cal.acc_x) or math.ceil(hs_cal.acc_x)
-                        local iy = hs_cal.acc_y >= 0 and math.floor(hs_cal.acc_y) or math.ceil(hs_cal.acc_y)
-
-                        hs_cal.acc_x -= ix
-                        hs_cal.acc_y -= iy
-
-                        if ix ~= 0 or iy ~= 0 then
-                            mousemoverel(ix, iy)
-                        end
-
-                        return yaw
-                    end
-
-                    local function hs_stop_forward()
-                        hs_forward = false
-
-                        if hs_key_down and keyrelease then
-                            pcall(keyrelease, 0x57)
-                        end
-
-                        hs_key_down = false
-
-                        if hs_moving then
-                            local model = my_model()
-                            local humanoid = model and find_first_child(model, "Humanoid")
-
-                            if humanoid then
-                                pcall(humanoid["Move"], humanoid, Vector3["zero"], false)
-                            end
-
-                            hs_moving = false
-                        end
-                    end
-
-                    local function hs_move(model, flat, go)
-                        hs_hook_move_vector()
-                        hs_forward = go and true or false
-
-                        local humanoid = find_first_child(model, "Humanoid")
-
-                        if humanoid then
-                            if go then
-                                humanoid["Move"](humanoid, flat["Unit"], false)
-                                hs_moving = true
-                            else
-                                hs_stop_forward()
-                            end
-                        elseif keypress and keyrelease then
-                            if go and not hs_key_down then
-                                pcall(keypress, 0x57)
-                                hs_key_down = true
-                            elseif not go then
-                                hs_stop_forward()
-                            end
-                        end
-                    end
-
                     run_service:BindToRenderStep("hypershot_aim", Enum["RenderPriority"]["Camera"]["Value"] + 2, function()
                         if circle then
                             circle["Visible"] = flags["hs_circle"] and (flags["hs_silent"] or flags["hs_lock"]) and not flags["hs_rage"] or false
@@ -12339,67 +12068,49 @@ local game_data = nil; game_data = {
                             end
                         end
 
-                        local is_mobile = getgenv()["JUJU_UI"]["on"]
-                        local holding = is_mobile and flags["hs_aimlock_touch"] or (flags["hs_lock"] and input_service:IsMouseButtonPressed(Enum["UserInputType"]["MouseButton2"]))
+                        local touch_lock = getgenv()["JUJU_UI"]["on"] and flags["hs_aimlock_touch"]
+                        local holding = touch_lock or (flags["hs_lock"] and input_service:IsMouseButtonPressed(Enum["UserInputType"]["MouseButton2"]))
 
                         if not holding then
-                            hs_state("idle (hold right click with aim lock on, or turn on aimlock touch)")
                             hs_sticky["target"] = nil
                             hs_sticky["lost"] = nil
-                            hs_stop_forward()
+
                             return
                         end
 
-                        local part = hs_sticky_part()
+                        local part = nil
 
-                        if not part then
-                            part = pick(false)
+                        if touch_lock then
+                            part = hs_sticky_part()
 
-                            if part then
-                                hs_sticky["target"] = part["Parent"]
-                                hs_sticky["lost"] = nil
+                            if not part then
+                                part = pick(false)
+
+                                if part then
+                                    hs_sticky["target"] = part["Parent"]
+                                    hs_sticky["lost"] = nil
+                                end
                             end
+                        else
+                            part = pick(false)
                         end
 
                         if not part then
-                            hs_state("no target (nothing inside the fov circle that passes the team/alive checks)")
-                            hs_stop_forward()
                             return
                         end
 
-                        local yaw = hs_aim_at(part["Position"], is_mobile)
+                        if touch_lock then
+                            local cam = workspace["CurrentCamera"]
 
-                        if not flags["hs_aimlock_move"] then
-                            hs_state("aiming at " .. tostring(part["Parent"] and part["Parent"]["Name"]) .. " (chase is off)")
-                            hs_stop_forward()
+                            cam["CFrame"] = CFrame["lookAt"](cam["CFrame"]["Position"], part["Position"])
+
                             return
                         end
 
-                        local model = my_model()
-                        local root = model and find_first_child(model, "HumanoidRootPart")
+                        local screen = camera:WorldToViewportPoint(part["Position"])
+                        local center = camera["ViewportSize"] / 2
 
-                        if not root then
-                            hs_state("chase: my_model() has no HumanoidRootPart (model = " .. tostring(model) .. ")")
-                            hs_stop_forward()
-                            return
-                        end
-
-                        local flat = Vector3["new"](part["Position"]["X"] - root["Position"]["X"], 0, part["Position"]["Z"] - root["Position"]["Z"])
-                        local distance = flat["Magnitude"]
-                        local go = distance > HS_CHASE_STOP and distance <= (flags["hs_aimlock_dist"] or 25) and math.abs(yaw) <= HS_ALIGN
-
-                        if distance > (flags["hs_aimlock_dist"] or 25) then
-                            hs_state("chase: target is farther than the aimlock distance")
-                        elseif distance <= HS_CHASE_STOP then
-                            hs_state("chase: arrived")
-                        elseif math.abs(yaw) > HS_ALIGN then
-                            hs_state("chase: waiting for the view to line up with the target")
-                        else
-                            hs_state("chase: moving (humanoid = " .. tostring(find_first_child(model, "Humanoid") ~= nil)
-                                .. ", touch control hooked = " .. tostring(next(hs_hooked) ~= nil) .. ")")
-                        end
-
-                        hs_move(model, flat, go)
+                        mousemoverel((screen["X"] - center["X"]) * 0.35, (screen["Y"] - center["Y"]) * 0.35)
                     end)
                 end
 
@@ -31146,7 +30857,9 @@ do
             end)
         end
 
-        local reload_source = 'if not game:IsLoaded() then game.Loaded:Wait() end loadstring(game:HttpGet("https://raw.githubusercontent.com/barbergaming/barber/main/dist/loader.lua"))()'
+        -- after a server hop the local file "juju.lol reborn/juju.lua" is loaded when it exists (so the ported features survive);
+        -- otherwise the original remote loader is used
+        local reload_source = 'if not game:IsLoaded() then game.Loaded:Wait() end local p = "juju.lol reborn/juju.lua" if isfile and isfile(p) then loadstring(readfile(p))() else loadstring(game:HttpGet("https://raw.githubusercontent.com/barbergaming/juju-lol-reborn/main/dist/loader.lua"))() end'
         local queue = env["queue_on_teleport"] or env["queueonteleport"]
             or (env["syn"] and env["syn"]["queue_on_teleport"])
             or (env["fluxus"] and env["fluxus"]["queue_on_teleport"])
